@@ -1,0 +1,1445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Catacomb Jewel — 3D Maze</title>
+
+  <!-- Three.js r128 from CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #090706;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #f3ede4;
+      touch-action: none;
+    }
+
+    /* Fullscreen WebGL container */
+    #game-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #game-container canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+      touch-action: none;
+    }
+
+    /* Top HUD & Minimap Container */
+    #top-hud {
+      position: fixed;
+      top: env(safe-area-inset-top, 12px);
+      left: 0;
+      right: 0;
+      padding: 12px 16px 0 16px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    .hud-pill {
+      pointer-events: auto;
+      background: rgba(18, 14, 12, 0.72);
+      border: 1px solid rgba(255, 195, 120, 0.25);
+      border-radius: 14px;
+      padding: 8px 13px;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 96px;
+    }
+
+    .hud-label {
+      font-size: 10px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: rgba(243, 237, 228, 0.65);
+    }
+
+    .hud-value {
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .jewel-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      box-shadow: 0 0 8px currentColor;
+    }
+
+    /* Fog-of-War Minimap */
+    #minimap-wrapper {
+      background: rgba(14, 11, 9, 0.78);
+      border: 1px solid rgba(255, 195, 120, 0.3);
+      border-radius: 14px;
+      padding: 6px;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    #minimap-canvas {
+      display: block;
+      width: 124px;
+      height: 124px;
+      border-radius: 8px;
+      background: #080605;
+    }
+
+    @media (max-width: 480px) {
+      #minimap-canvas {
+        width: 104px;
+        height: 104px;
+      }
+      .hud-pill {
+        padding: 6px 10px;
+        min-width: 78px;
+      }
+      .hud-value {
+        font-size: 13px;
+      }
+    }
+
+    /* Right HUD controls (Mute) */
+    #audio-btn {
+      pointer-events: auto;
+      background: rgba(18, 14, 12, 0.72);
+      border: 1px solid rgba(255, 195, 120, 0.25);
+      color: #f3ede4;
+      border-radius: 14px;
+      width: 44px;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+
+    #audio-btn:active {
+      transform: scale(0.92);
+    }
+
+    /* Virtual Joystick */
+    #joystick-zone {
+      position: fixed;
+      bottom: calc(env(safe-area-inset-bottom, 16px) + 18px);
+      left: 50%;
+      transform: translateX(-50%);
+      width: 148px;
+      height: 148px;
+      z-index: 25;
+      touch-action: none;
+      display: none; /* Shown once game starts */
+      align-items: center;
+      justify-content: center;
+    }
+
+    #joystick-base {
+      position: relative;
+      width: 132px;
+      height: 132px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 45%, rgba(45, 36, 30, 0.42), rgba(12, 9, 7, 0.65));
+      border: 2px solid rgba(255, 198, 128, 0.35);
+      box-shadow:
+        0 10px 30px rgba(0, 0, 0, 0.5),
+        inset 0 0 18px rgba(255, 160, 70, 0.12);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+    }
+
+    /* Directional hint arrows inside joystick base */
+    .joy-arrow {
+      position: absolute;
+      width: 0;
+      height: 0;
+      opacity: 0.38;
+      pointer-events: none;
+    }
+    .joy-arrow.up {
+      top: 10px;
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-bottom: 8px solid #ffd199;
+    }
+    .joy-arrow.down {
+      bottom: 10px;
+      border-left: 6px solid transparent;
+      border-right: 6px solid transparent;
+      border-top: 8px solid #ffd199;
+    }
+    .joy-arrow.left {
+      left: 10px;
+      border-top: 6px solid transparent;
+      border-bottom: 6px solid transparent;
+      border-right: 8px solid #ffd199;
+    }
+    .joy-arrow.right {
+      right: 10px;
+      border-top: 6px solid transparent;
+      border-bottom: 6px solid transparent;
+      border-left: 8px solid #ffd199;
+    }
+
+    #joystick-knob {
+      position: absolute;
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #ffd59e, #b86f2c 68%, #5b3210);
+      border: 2px solid rgba(255, 232, 196, 0.7);
+      box-shadow:
+        0 6px 16px rgba(0, 0, 0, 0.55),
+        inset 0 2px 6px rgba(255, 255, 255, 0.35);
+      pointer-events: none;
+      transform: translate(0px, 0px);
+      will-change: transform;
+    }
+
+    #controls-hint {
+      position: fixed;
+      bottom: calc(env(safe-area-inset-bottom, 16px) + 6px);
+      right: 16px;
+      font-size: 11px;
+      color: rgba(243, 237, 228, 0.45);
+      pointer-events: none;
+      z-index: 15;
+    }
+    @media (max-width: 768px) {
+      #controls-hint {
+        display: none;
+      }
+    }
+
+    /* Fullscreen Overlays (Start & Level Complete) */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: radial-gradient(circle at center, rgba(16, 11, 8, 0.45), rgba(6, 4, 3, 0.86));
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      transition: opacity 0.4s ease;
+    }
+
+    .overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .modal-card {
+      max-width: 400px;
+      width: 100%;
+      background: rgba(22, 16, 13, 0.88);
+      border: 1px solid rgba(255, 190, 110, 0.35);
+      border-radius: 22px;
+      padding: 32px 26px;
+      text-align: center;
+      box-shadow:
+        0 20px 60px rgba(0, 0, 0, 0.7),
+        0 0 40px rgba(255, 130, 40, 0.12);
+    }
+
+    .title-glow {
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      margin: 0 0 8px 0;
+      background: linear-gradient(180deg, #ffe5bc 0%, #f09a43 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .subtitle {
+      font-size: 14px;
+      line-height: 1.5;
+      color: rgba(243, 237, 228, 0.78);
+      margin: 0 0 24px 0;
+    }
+
+    .primary-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      padding: 15px 24px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 220, 165, 0.5);
+      background: linear-gradient(180deg, #f5a045 0%, #b85c18 100%);
+      color: #fffaf2;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      box-shadow:
+        0 8px 24px rgba(210, 100, 20, 0.4),
+        inset 0 1px 0 rgba(255, 255, 255, 0.35);
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+
+    .primary-btn:hover {
+      filter: brightness(1.08);
+    }
+
+    .primary-btn:active {
+      transform: scale(0.97);
+    }
+
+    .jewel-preview-badge {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 16px auto;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 32px;
+      box-shadow: 0 0 30px var(--jewel-glow, rgba(46, 204, 113, 0.5));
+    }
+
+    .level-meta {
+      margin-top: 16px;
+      font-size: 12px;
+      color: rgba(243, 237, 228, 0.52);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Three.js WebGL Viewport -->
+  <div id="game-container"></div>
+
+  <!-- Top HUD: Level info, Fog-of-War Minimap, Audio Toggle -->
+  <div id="top-hud">
+    <div class="hud-pill">
+      <span class="hud-label" id="hud-level">Level 1</span>
+      <span class="hud-value">
+        <span class="jewel-dot" id="hud-jewel-dot" style="background:#2ecc71;color:#2ecc71;"></span>
+        <span id="hud-jewel-name">Emerald</span>
+      </span>
+    </div>
+
+    <div id="minimap-wrapper">
+      <canvas id="minimap-canvas" width="140" height="140"></canvas>
+    </div>
+
+    <button id="audio-btn" aria-label="Toggle Sound" title="Toggle Sound">
+      <!-- Speaker On SVG -->
+      <svg id="icon-sound-on" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+      </svg>
+      <!-- Speaker Off SVG -->
+      <svg id="icon-sound-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <line x1="23" y1="9" x2="17" y2="15"></line>
+        <line x1="17" y1="9" x2="23" y2="15"></line>
+      </svg>
+    </button>
+  </div>
+
+  <!-- On-screen Virtual Joystick -->
+  <div id="joystick-zone">
+    <div id="joystick-base">
+      <div class="joy-arrow up"></div>
+      <div class="joy-arrow down"></div>
+      <div class="joy-arrow left"></div>
+      <div class="joy-arrow right"></div>
+      <div id="joystick-knob"></div>
+    </div>
+  </div>
+
+  <div id="controls-hint">Joystick or WASD / Arrow Keys</div>
+
+  <!-- Start Screen Overlay -->
+  <div id="start-overlay" class="overlay">
+    <div class="modal-card">
+      <div class="jewel-preview-badge" style="--jewel-glow: rgba(46, 204, 113, 0.55);">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="#2ecc71" stroke="#c8ffe0" stroke-width="1">
+          <polygon points="12 2 20 9 12 22 4 9"></polygon>
+        </svg>
+      </div>
+      <h1 class="title-glow">Catacomb Jewel</h1>
+      <p class="subtitle">
+        Navigate the torch-lit stone labyrinth, reveal the map as you explore, and claim the glowing jewel hidden at the center.
+      </p>
+      <button id="start-btn" class="primary-btn">Start Exploring</button>
+      <div class="level-meta">Optimized for Safari &amp; Touch • Drag joystick to move &amp; turn</div>
+    </div>
+  </div>
+
+  <!-- Level Complete Overlay -->
+  <div id="win-overlay" class="overlay hidden">
+    <div class="modal-card">
+      <div class="jewel-preview-badge" id="win-jewel-badge">
+        <svg id="win-jewel-svg" width="36" height="36" viewBox="0 0 24 24" fill="#2ecc71" stroke="#ffffff" stroke-width="1">
+          <polygon points="12 2 20 9 12 22 4 9"></polygon>
+        </svg>
+      </div>
+      <h2 class="title-glow" id="win-title">Jewel Claimed!</h2>
+      <p class="subtitle" id="win-subtitle">
+        You found the Emerald Green jewel. The catacombs grow deeper ahead.
+      </p>
+      <button id="next-level-btn" class="primary-btn">Descend to Next Level</button>
+      <div class="level-meta" id="win-next-meta">Next Maze: 11 × 11</div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ============================================================
+      // CONFIGURATION & JEWEL PALETTES
+      // ============================================================
+      const CELL_SIZE = 3.2;      // World width/depth of each maze tile
+      const WALL_HEIGHT = 3.4;    // Height of stone walls
+      const EYE_HEIGHT = 1.65;    // First-person camera height
+      const PLAYER_RADIUS = 0.58; // Collision radius
+      const REVEAL_RADIUS = 2.4;  // Minimap fog-of-war visibility radius (in cells)
+      const TORCH_LIGHT_POOL = 5; // Active dynamic point lights (smooth on iOS Safari)
+
+      const JEWEL_LEVELS = [
+        { name: 'Emerald Green', short: 'Emerald',  color: 0x2ecc71, hex: '#2ecc71', emissive: 0x168f4a },
+        { name: 'Sapphire Blue', short: 'Sapphire', color: 0x3498db, hex: '#3498db', emissive: 0x175a8a },
+        { name: 'Ruby Red',      short: 'Ruby',     color: 0xe74c3c, hex: '#e74c3c', emissive: 0x8f1d14 },
+        { name: 'Amethyst Purple', short: 'Amethyst', color: 0x9b59b6, hex: '#9b59b6', emissive: 0x5c2473 },
+        { name: 'Topaz Gold',    short: 'Topaz',    color: 0xf1c40f, hex: '#f1c40f', emissive: 0x9c7b00 },
+        { name: 'Cyan Diamond',  short: 'Diamond',  color: 0x00f0ff, hex: '#00f0ff', emissive: 0x008b99 }
+      ];
+
+      // ============================================================
+      // GAME STATE
+      // ============================================================
+      let currentLevel = 1;
+      let gameState = 'menu'; // 'menu' | 'playing' | 'won'
+      let mazeWidth = 9;
+      let mazeHeight = 9;
+      let maze = [];      // 1 = wall, 0 = path
+      let explored = [];  // 0 = hidden, 1 = revealed
+      let centerCell = { x: 4, z: 4 };
+
+      // Player physics & movement
+      const player = {
+        x: 0,
+        z: 0,
+        yaw: 0,
+        bobPhase: 0,
+        stepAccum: 0
+      };
+
+      // Input state (Joystick + Keyboard)
+      const joyInput = { active: false, x: 0, y: 0, pointerId: null };
+      const keys = {};
+
+      // Three.js references
+      let scene, camera, renderer, levelGroup;
+      let textures = {};
+      let torches = [];           // { pos, flameMesh, innerFlame, phase }
+      let torchLightPool = [];    // Fixed pool of PointLights reassigned to nearest torches
+      let jewelMesh = null;
+      let jewelGlowLight = null;
+      let jewelParticles = null;
+      let jewelWorldPos = new THREE.Vector3();
+
+      // DOM elements
+      const container = document.getElementById('game-container');
+      const startOverlay = document.getElementById('start-overlay');
+      const winOverlay = document.getElementById('win-overlay');
+      const startBtn = document.getElementById('start-btn');
+      const nextLevelBtn = document.getElementById('next-level-btn');
+      const hudLevel = document.getElementById('hud-level');
+      const hudJewelName = document.getElementById('hud-jewel-name');
+      const hudJewelDot = document.getElementById('hud-jewel-dot');
+      const joystickZone = document.getElementById('joystick-zone');
+      const joystickBase = document.getElementById('joystick-base');
+      const joystickKnob = document.getElementById('joystick-knob');
+      const minimapCanvas = document.getElementById('minimap-canvas');
+      const minimapCtx = minimapCanvas.getContext('2d');
+      const audioBtn = document.getElementById('audio-btn');
+      const iconSoundOn = document.getElementById('icon-sound-on');
+      const iconSoundOff = document.getElementById('icon-sound-off');
+
+      // Clock
+      let lastTime = 0;
+
+      // ============================================================
+      // AUDIO ENGINE (Synthesized Web Audio API - Zero External Files)
+      // ============================================================
+      const AudioSys = {
+        ctx: null,
+        muted: false,
+        crackleNode: null,
+        crackleGain: null,
+
+        init() {
+          if (this.ctx) {
+            if (this.ctx.state === 'suspended') this.ctx.resume();
+            return;
+          }
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.ctx = new AudioCtx();
+            this.startTorchAmbience();
+          } catch (e) {
+            // Audio not supported
+          }
+        },
+
+        toggleMute() {
+          this.muted = !this.muted;
+          iconSoundOn.style.display = this.muted ? 'none' : 'block';
+          iconSoundOff.style.display = this.muted ? 'block' : 'none';
+          if (this.crackleGain && this.ctx) {
+            this.crackleGain.gain.setTargetAtTime(this.muted ? 0 : 0.035, this.ctx.currentTime, 0.1);
+          }
+        },
+
+        startTorchAmbience() {
+          if (!this.ctx) return;
+          const bufferSize = this.ctx.sampleRate * 2;
+          const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+          const data = buffer.getChannelData(0);
+          let lastOut = 0;
+          for (let i = 0; i < bufferSize; i++) {
+            const white = Math.random() * 2 - 1;
+            data[i] = (lastOut + 0.02 * white) / 1.02;
+            lastOut = data[i];
+            // Add subtle warm fire crackles
+            if (Math.random() < 0.0008) {
+              data[i] += (Math.random() * 2 - 1) * 0.4;
+            }
+          }
+          const source = this.ctx.createBufferSource();
+          source.buffer = buffer;
+          source.loop = true;
+
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.value = 650;
+
+          const gain = this.ctx.createGain();
+          gain.gain.value = this.muted ? 0 : 0.035;
+
+          source.connect(filter);
+          filter.connect(gain);
+          gain.connect(this.ctx.destination);
+          source.start();
+
+          this.crackleNode = source;
+          this.crackleGain = gain;
+        },
+
+        playFootstep() {
+          if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+          const t = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(75 + Math.random() * 22, t);
+          osc.frequency.exponentialRampToValueAtTime(28, t + 0.09);
+
+          gain.gain.setValueAtTime(0.06, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.1);
+        },
+
+        playJewelCollect() {
+          if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+          const t = this.ctx.currentTime;
+          const notes = [523.25, 659.25, 783.99, 1046.5];
+          notes.forEach((freq, idx) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sine';
+            const start = t + idx * 0.09;
+            osc.frequency.setValueAtTime(freq, start);
+            gain.gain.setValueAtTime(0.001, start);
+            gain.gain.linearRampToValueAtTime(0.11, start + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.001, start + 0.65);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(start);
+            osc.stop(start + 0.7);
+          });
+        }
+      };
+
+      // ============================================================
+      // PROCEDURAL CANVAS TEXTURES
+      // ============================================================
+      function createStoneWallTexture() {
+        const size = 256;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d');
+
+        // Dark mortar background
+        ctx.fillStyle = '#241f1c';
+        ctx.fillRect(0, 0, size, size);
+
+        const rows = 8;
+        const cols = 4;
+        const brickH = size / rows;
+        const brickW = size / cols;
+
+        for (let r = 0; r < rows; r++) {
+          const offset = (r % 2 === 0) ? 0 : brickW / 2;
+          for (let col = -1; col <= cols; col++) {
+            const x = col * brickW + offset;
+            const y = r * brickH;
+            const shade = 68 + Math.floor(Math.random() * 34);
+            const warm = Math.floor(Math.random() * 14);
+            ctx.fillStyle = `rgb(${shade + warm}, ${shade + Math.floor(warm * 0.5)}, ${shade - 4})`;
+            ctx.fillRect(x + 2, y + 2, brickW - 4, brickH - 4);
+
+            // Subtle stone highlight on top/left edge
+            ctx.fillStyle = 'rgba(255,245,230,0.08)';
+            ctx.fillRect(x + 2, y + 2, brickW - 4, 3);
+            // Shadow on bottom edge
+            ctx.fillStyle = 'rgba(0,0,0,0.28)';
+            ctx.fillRect(x + 2, y + brickH - 5, brickW - 4, 3);
+          }
+        }
+
+        // Speckle grain & moss hints
+        for (let i = 0; i < 1600; i++) {
+          const px = Math.random() * size;
+          const py = Math.random() * size;
+          const v = Math.random();
+          if (v < 0.04) {
+            ctx.fillStyle = 'rgba(42, 62, 34, 0.25)';
+          } else {
+            ctx.fillStyle = v > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.12)';
+          }
+          ctx.fillRect(px, py, 2, 2);
+        }
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      function createFloorTexture() {
+        const size = 256;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d');
+
+        ctx.fillStyle = '#1d1917';
+        ctx.fillRect(0, 0, size, size);
+
+        const grid = 6;
+        const cell = size / grid;
+        for (let r = 0; r < grid; r++) {
+          for (let col = 0; col < grid; col++) {
+            const x = col * cell;
+            const y = r * cell;
+            const shade = 52 + Math.floor(Math.random() * 24);
+            ctx.fillStyle = `rgb(${shade + 5}, ${shade}, ${shade - 4})`;
+            ctx.beginPath();
+            ctx.roundRect(x + 3, y + 3, cell - 6, cell - 6, 6);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        }
+
+        for (let i = 0; i < 1200; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.14)';
+          ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+        }
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      function createCeilingTexture() {
+        const size = 256;
+        const c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const ctx = c.getContext('2d');
+
+        ctx.fillStyle = '#181412';
+        ctx.fillRect(0, 0, size, size);
+
+        for (let i = 0; i < 200; i++) {
+          const rx = Math.random() * size;
+          const ry = Math.random() * size;
+          const rad = 10 + Math.random() * 28;
+          const shade = 22 + Math.floor(Math.random() * 18);
+          ctx.fillStyle = `rgba(${shade + 4}, ${shade}, ${shade - 2}, 0.4)`;
+          ctx.beginPath();
+          ctx.arc(rx, ry, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      // ============================================================
+      // MAZE GENERATION (Recursive Backtracking + Center Chamber)
+      // ============================================================
+      function generateMaze(w, h) {
+        // Ensure odd dimensions for proper maze walls
+        if (w % 2 === 0) w++;
+        if (h % 2 === 0) h++;
+
+        const grid = Array.from({ length: h }, () => Array(w).fill(1));
+        const visited = Array.from({ length: h }, () => Array(w).fill(false));
+
+        function carve(x, y) {
+          visited[y][x] = true;
+          grid[y][x] = 0;
+
+          const dirs = [
+            { dx: 0, dy: -2 },
+            { dx: 2, dy: 0 },
+            { dx: 0, dy: 2 },
+            { dx: -2, dy: 0 }
+          ];
+          // Shuffle directions
+          for (let i = dirs.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [dirs[i], dirs[j]] = [dirs[j], dirs[i]];
+          }
+
+          for (const d of dirs) {
+            const nx = x + d.dx;
+            const ny = y + d.dy;
+            if (nx > 0 && nx < w - 1 && ny > 0 && ny < h - 1 && !visited[ny][nx]) {
+              grid[y + d.dy / 2][x + d.dx / 2] = 0;
+              carve(nx, ny);
+            }
+          }
+        }
+
+        carve(1, 1);
+
+        // Clear a small chamber around the exact center for the jewel
+        const cx = Math.floor(w / 2);
+        const cy = Math.floor(h / 2);
+        const cStart = Math.max(1, cx - 1);
+        const cEnd = Math.min(w - 2, cx + 1);
+        const rStart = Math.max(1, cy - 1);
+        const rEnd = Math.min(h - 2, cy + 1);
+
+        for (let y = rStart; y <= rEnd; y++) {
+          for (let x = cStart; x <= cEnd; x++) {
+            grid[y][x] = 0;
+          }
+        }
+
+        // Ensure center chamber connects into the maze even on weird sizes
+        grid[cy][cx] = 0;
+        return { grid, width: w, height: h, center: { x: cx, z: cy } };
+      }
+
+      // ============================================================
+      // THREE.JS SETUP & LEVEL BUILDING
+      // ============================================================
+      function initThree() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x090706);
+        scene.fog = new THREE.FogExp2(0x090706, 0.085);
+
+        const aspect = container.clientWidth / container.clientHeight;
+        camera = new THREE.PerspectiveCamera(68, aspect, 0.1, 65);
+        camera.rotation.order = 'YXZ';
+
+        renderer = new THREE.WebGLRenderer({
+          antialias: true,
+          powerPreference: 'high-performance'
+        });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(container.clientWidth, container.clientHeight);
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        container.appendChild(renderer.domElement);
+
+        // Subtle ambient light so unlit stone silhouettes remain atmospheric
+        const ambient = new THREE.AmbientLight(0x2d241e, 0.55);
+        scene.add(ambient);
+
+        // Subtle player lantern fill so immediate walls are never pitch black
+        const playerFill = new THREE.PointLight(0xffbe7b, 0.55, 7.5, 1.8);
+        camera.add(playerFill);
+        scene.add(camera);
+
+        // Dynamic torch light pool for smooth Safari/mobile FPS
+        for (let i = 0; i < TORCH_LIGHT_POOL; i++) {
+          const light = new THREE.PointLight(0xff9438, 1.9, 11.5, 1.6);
+          light.position.set(0, -100, 0);
+          scene.add(light);
+          torchLightPool.push(light);
+        }
+
+        // Build procedural textures once
+        textures.wall = createStoneWallTexture();
+        textures.floor = createFloorTexture();
+        textures.ceiling = createCeilingTexture();
+
+        levelGroup = new THREE.Group();
+        scene.add(levelGroup);
+
+        window.addEventListener('resize', onResize, false);
+      }
+
+      function onResize() {
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
+
+      function getJewelForLevel(lvl) {
+        return JEWEL_LEVELS[(lvl - 1) % JEWEL_LEVELS.length];
+      }
+
+      function buildLevel(lvl) {
+        // Clear previous level geometry
+        while (levelGroup.children.length > 0) {
+          levelGroup.remove(levelGroup.children[0]);
+        }
+        torches = [];
+        jewelMesh = null;
+        jewelGlowLight = null;
+        jewelParticles = null;
+
+        // Maze gets larger with each level (9, 11, 13, 15, ...)
+        const dim = 7 + lvl * 2;
+        const cappedDim = Math.min(dim, 21); // keep huge levels crisp & fast
+        const generated = generateMaze(cappedDim, cappedDim);
+        maze = generated.grid;
+        mazeWidth = generated.width;
+        mazeHeight = generated.height;
+        centerCell = generated.center;
+
+        explored = Array.from({ length: mazeHeight }, () => Array(mazeWidth).fill(0));
+
+        const jewelInfo = getJewelForLevel(lvl);
+        updateHUD(lvl, jewelInfo);
+
+        // Shared geometries & materials
+        const wallGeo = new THREE.BoxGeometry(CELL_SIZE, WALL_HEIGHT, CELL_SIZE);
+        const wallMat = new THREE.MeshStandardMaterial({
+          map: textures.wall,
+          roughness: 0.92,
+          metalness: 0.08
+        });
+
+        const totalW = mazeWidth * CELL_SIZE;
+        const totalH = mazeHeight * CELL_SIZE;
+
+        // Floor
+        textures.floor.repeat.set(mazeWidth, mazeHeight);
+        const floorGeo = new THREE.PlaneGeometry(totalW, totalH);
+        const floorMat = new THREE.MeshStandardMaterial({
+          map: textures.floor,
+          roughness: 0.95,
+          metalness: 0.05
+        });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.set(totalW / 2 - CELL_SIZE / 2, 0, totalH / 2 - CELL_SIZE / 2);
+        levelGroup.add(floor);
+
+        // Ceiling
+        textures.ceiling.repeat.set(mazeWidth, mazeHeight);
+        const ceilGeo = new THREE.PlaneGeometry(totalW, totalH);
+        const ceilMat = new THREE.MeshStandardMaterial({
+          map: textures.ceiling,
+          roughness: 1.0,
+          metalness: 0.0
+        });
+        const ceiling = new THREE.Mesh(ceilGeo, ceilMat);
+        ceiling.rotation.x = Math.PI / 2;
+        ceiling.position.set(totalW / 2 - CELL_SIZE / 2, WALL_HEIGHT, totalH / 2 - CELL_SIZE / 2);
+        levelGroup.add(ceiling);
+
+        // Build walls and place torches strategically
+        const bracketGeo = new THREE.CylinderGeometry(0.045, 0.035, 0.65, 6);
+        const bracketMat = new THREE.MeshStandardMaterial({ color: 0x3b2616, roughness: 0.9 });
+        const flameGeo = new THREE.ConeGeometry(0.11, 0.32, 6);
+        const flameMat = new THREE.MeshBasicMaterial({ color: 0xff8c24 });
+        const innerFlameGeo = new THREE.ConeGeometry(0.055, 0.2, 6);
+        const innerFlameMat = new THREE.MeshBasicMaterial({ color: 0xfff0a8 });
+
+        let torchCounter = 0;
+
+        for (let z = 0; z < mazeHeight; z++) {
+          for (let x = 0; x < mazeWidth; x++) {
+            if (maze[z][x] === 1) {
+              const wall = new THREE.Mesh(wallGeo, wallMat);
+              wall.position.set(x * CELL_SIZE, WALL_HEIGHT / 2, z * CELL_SIZE);
+              levelGroup.add(wall);
+
+              // Check open adjacent sides for wall-mounted torches
+              const nearCenter = Math.abs(x - centerCell.x) <= 2 && Math.abs(z - centerCell.z) <= 2;
+              const adjDirs = [
+                { dx: 1, dz: 0, rotZ: -0.32, ox: CELL_SIZE / 2 + 0.16, oz: 0 },
+                { dx: -1, dz: 0, rotZ: 0.32, ox: -CELL_SIZE / 2 - 0.16, oz: 0 },
+                { dx: 0, dz: 1, rotX: 0.32, ox: 0, oz: CELL_SIZE / 2 + 0.16 },
+                { dx: 0, dz: -1, rotX: -0.32, ox: 0, oz: -CELL_SIZE / 2 - 0.16 }
+              ];
+
+              for (const d of adjDirs) {
+                const nx = x + d.dx;
+                const nz = z + d.dz;
+                if (nx >= 0 && nx < mazeWidth && nz >= 0 && nz < mazeHeight && maze[nz][nx] === 0) {
+                  torchCounter++;
+                  const shouldPlace = nearCenter ? (torchCounter % 2 === 0) : (torchCounter % 7 === 0);
+                  if (shouldPlace) {
+                    const torchGroup = new THREE.Group();
+                    const tx = x * CELL_SIZE + d.ox;
+                    const ty = 2.0;
+                    const tz = z * CELL_SIZE + d.oz;
+                    torchGroup.position.set(tx, ty, tz);
+
+                    const stick = new THREE.Mesh(bracketGeo, bracketMat);
+                    if (d.rotZ) stick.rotation.z = d.rotZ;
+                    if (d.rotX) stick.rotation.x = d.rotX;
+                    torchGroup.add(stick);
+
+                    const flame = new THREE.Mesh(flameGeo, flameMat);
+                    flame.position.set(d.dx * 0.11, 0.42, d.dz * 0.11);
+                    torchGroup.add(flame);
+
+                    const inner = new THREE.Mesh(innerFlameGeo, innerFlameMat);
+                    inner.position.set(d.dx * 0.11, 0.38, d.dz * 0.11);
+                    torchGroup.add(inner);
+
+                    levelGroup.add(torchGroup);
+                    torches.push({
+                      pos: new THREE.Vector3(tx + d.dx * 0.16, ty + 0.45, tz + d.dz * 0.16),
+                      flameMesh: flame,
+                      innerFlame: inner,
+                      phase: Math.random() * Math.PI * 2
+                    });
+                    break; // One torch per wall block
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Central Stone Pedestal & Large Bright Jewel
+        jewelWorldPos.set(centerCell.x * CELL_SIZE, 1.7, centerCell.z * CELL_SIZE);
+
+        const pedestalMat = new THREE.MeshStandardMaterial({
+          map: textures.wall,
+          roughness: 0.75,
+          metalness: 0.15
+        });
+        const baseMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 0.9, 8), pedestalMat);
+        baseMesh.position.set(jewelWorldPos.x, 0.45, jewelWorldPos.z);
+        levelGroup.add(baseMesh);
+
+        const jewelGeo = new THREE.OctahedronGeometry(0.58, 0);
+        const jewelMat = new THREE.MeshStandardMaterial({
+          color: jewelInfo.color,
+          emissive: jewelInfo.emissive,
+          emissiveIntensity: 1.4,
+          roughness: 0.08,
+          metalness: 0.35
+        });
+        jewelMesh = new THREE.Mesh(jewelGeo, jewelMat);
+        jewelMesh.position.copy(jewelWorldPos);
+        levelGroup.add(jewelMesh);
+
+        jewelGlowLight = new THREE.PointLight(jewelInfo.color, 3.6, 13, 1.5);
+        jewelGlowLight.position.set(jewelWorldPos.x, 2.0, jewelWorldPos.z);
+        levelGroup.add(jewelGlowLight);
+
+        // Floating sparkle particles around the jewel
+        const pCount = 28;
+        const pPositions = new Float32Array(pCount * 3);
+        for (let i = 0; i < pCount; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const rad = 0.75 + Math.random() * 0.65;
+          pPositions[i * 3] = Math.cos(angle) * rad;
+          pPositions[i * 3 + 1] = (Math.random() - 0.5) * 1.6;
+          pPositions[i * 3 + 2] = Math.sin(angle) * rad;
+        }
+        const pGeo = new THREE.BufferGeometry();
+        pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
+        const pMat = new THREE.PointsMaterial({
+          color: jewelInfo.color,
+          size: 0.14,
+          transparent: true,
+          opacity: 0.9
+        });
+        jewelParticles = new THREE.Points(pGeo, pMat);
+        jewelParticles.position.copy(jewelWorldPos);
+        levelGroup.add(jewelParticles);
+
+        // Spawn player at (1, 1) facing an open corridor
+        player.x = 1 * CELL_SIZE;
+        player.z = 1 * CELL_SIZE;
+        player.bobPhase = 0;
+        if (maze[1][2] === 0) {
+          player.yaw = -Math.PI / 2; // Facing +X
+        } else {
+          player.yaw = Math.PI; // Facing +Z
+        }
+
+        updateCameraTransform();
+        revealMapAroundPlayer();
+        renderMinimap();
+      }
+
+      function updateHUD(lvl, jewelInfo) {
+        hudLevel.textContent = `Level ${lvl}`;
+        hudJewelName.textContent = jewelInfo.short;
+        hudJewelDot.style.background = jewelInfo.hex;
+        hudJewelDot.style.color = jewelInfo.hex;
+      }
+
+      // ============================================================
+      // COLLISION & MOVEMENT
+      // ============================================================
+      function isWallAtWorld(wx, wz) {
+        const gx = Math.round(wx / CELL_SIZE);
+        const gz = Math.round(wz / CELL_SIZE);
+        if (gx < 0 || gx >= mazeWidth || gz < 0 || gz >= mazeHeight) return true;
+        return maze[gz][gx] === 1;
+      }
+
+      function canMoveTo(wx, wz) {
+        const r = PLAYER_RADIUS;
+        return (
+          !isWallAtWorld(wx + r, wz + r) &&
+          !isWallAtWorld(wx - r, wz + r) &&
+          !isWallAtWorld(wx + r, wz - r) &&
+          !isWallAtWorld(wx - r, wz - r)
+        );
+      }
+
+      function updateCameraTransform() {
+        const bobY = Math.sin(player.bobPhase) * 0.055;
+        camera.position.set(player.x, EYE_HEIGHT + bobY, player.z);
+        camera.rotation.y = player.yaw;
+      }
+
+      // ============================================================
+      // FOG-OF-WAR MINIMAP
+      // ============================================================
+      function revealMapAroundPlayer() {
+        const px = player.x / CELL_SIZE;
+        const pz = player.z / CELL_SIZE;
+        const rSq = REVEAL_RADIUS * REVEAL_RADIUS;
+
+        for (let z = 0; z < mazeHeight; z++) {
+          for (let x = 0; x < mazeWidth; x++) {
+            const dx = x - px;
+            const dz = z - pz;
+            if (dx * dx + dz * dz <= rSq) {
+              explored[z][x] = 1;
+            }
+          }
+        }
+      }
+
+      function renderMinimap() {
+        const w = minimapCanvas.width;
+        const h = minimapCanvas.height;
+        const ctx = minimapCtx;
+
+        ctx.fillStyle = '#080605';
+        ctx.fillRect(0, 0, w, h);
+
+        const pad = 6;
+        const cellW = (w - pad * 2) / mazeWidth;
+        const cellH = (h - pad * 2) / mazeHeight;
+        const jewelInfo = getJewelForLevel(currentLevel);
+
+        for (let z = 0; z < mazeHeight; z++) {
+          for (let x = 0; x < mazeWidth; x++) {
+            if (!explored[z][x]) continue;
+            const rx = pad + x * cellW;
+            const ry = pad + z * cellH;
+            if (maze[z][x] === 1) {
+              ctx.fillStyle = '#6c5a4e';
+              ctx.fillRect(rx, ry, cellW + 0.5, cellH + 0.5);
+            } else {
+              ctx.fillStyle = '#241c17';
+              ctx.fillRect(rx, ry, cellW + 0.5, cellH + 0.5);
+            }
+          }
+        }
+
+        // Jewel marker at center (pulsing when nearby or revealed)
+        const jx = pad + (centerCell.x + 0.5) * cellW;
+        const jy = pad + (centerCell.z + 0.5) * cellH;
+        const centerRevealed = explored[centerCell.z] && explored[centerCell.z][centerCell.x];
+        const distToJewel = Math.hypot(player.x - jewelWorldPos.x, player.z - jewelWorldPos.z);
+
+        if (centerRevealed || distToJewel < CELL_SIZE * 4.5) {
+          const pulse = 0.65 + 0.35 * Math.sin(performance.now() * 0.006);
+          ctx.save();
+          ctx.globalAlpha = centerRevealed ? 1 : pulse * 0.55;
+          ctx.fillStyle = jewelInfo.hex;
+          ctx.shadowColor = jewelInfo.hex;
+          ctx.shadowBlur = 8;
+          ctx.beginPath();
+          ctx.arc(jx, jy, Math.max(3, cellW * 0.38), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Player arrow
+        const px = pad + (player.x / CELL_SIZE + 0.5) * cellW;
+        const py = pad + (player.z / CELL_SIZE + 0.5) * cellH;
+        ctx.save();
+        ctx.translate(px, py);
+        // Forward in Three.js with rotation.y = yaw is (-sin(yaw), -cos(yaw))
+        const dirX = -Math.sin(player.yaw);
+        const dirZ = -Math.cos(player.yaw);
+        ctx.rotate(Math.atan2(dirZ, dirX));
+
+        ctx.fillStyle = '#ffcf7a';
+        ctx.beginPath();
+        ctx.moveTo(6, 0);
+        ctx.lineTo(-4.5, -4);
+        ctx.lineTo(-2.5, 0);
+        ctx.lineTo(-4.5, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // ============================================================
+      // VIRTUAL JOYSTICK (iOS Safari Touch + Desktop Pointer/Mouse)
+      // ============================================================
+      const MAX_JOY_RADIUS = 42;
+
+      function updateJoystickVisual(dx, dy) {
+        joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      }
+
+      function handleJoyStart(clientX, clientY, id) {
+        joyInput.active = true;
+        joyInput.pointerId = id;
+        handleJoyMove(clientX, clientY);
+      }
+
+      function handleJoyMove(clientX, clientY) {
+        if (!joyInput.active) return;
+        const rect = joystickBase.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        let dx = clientX - cx;
+        let dy = clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > MAX_JOY_RADIUS) {
+          dx = (dx / dist) * MAX_JOY_RADIUS;
+          dy = (dy / dist) * MAX_JOY_RADIUS;
+        }
+        joyInput.x = dx / MAX_JOY_RADIUS;  // -1 (left) to 1 (right)
+        joyInput.y = dy / MAX_JOY_RADIUS;  // -1 (up/fwd) to 1 (down/back)
+        updateJoystickVisual(dx, dy);
+      }
+
+      function handleJoyEnd() {
+        joyInput.active = false;
+        joyInput.pointerId = null;
+        joyInput.x = 0;
+        joyInput.y = 0;
+        updateJoystickVisual(0, 0);
+      }
+
+      // Touch events (preferred on iOS Safari)
+      joystickBase.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        const t = e.changedTouches[0];
+        handleJoyStart(t.clientX, t.clientY, t.identifier);
+      }, { passive: false });
+
+      window.addEventListener('touchmove', (e) => {
+        if (!joyInput.active) return;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier === joyInput.pointerId) {
+            e.preventDefault();
+            handleJoyMove(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
+            break;
+          }
+        }
+      }, { passive: false });
+
+      window.addEventListener('touchend', (e) => {
+        if (!joyInput.active) return;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier === joyInput.pointerId) {
+            handleJoyEnd();
+            break;
+          }
+        }
+      });
+
+      // Mouse events (desktop Safari)
+      joystickBase.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        handleJoyStart(e.clientX, e.clientY, 'mouse');
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (joyInput.active && joyInput.pointerId === 'mouse') {
+          handleJoyMove(e.clientX, e.clientY);
+        }
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (joyInput.active && joyInput.pointerId === 'mouse') {
+          handleJoyEnd();
+        }
+      });
+
+      // Keyboard controls (WASD + Arrows)
+      window.addEventListener('keydown', (e) => {
+        keys[e.code] = true;
+      });
+      window.addEventListener('keyup', (e) => {
+        keys[e.code] = false;
+      });
+
+      // ============================================================
+      // GAME FLOW & UI EVENTS
+      // ============================================================
+      startBtn.addEventListener('click', () => {
+        AudioSys.init();
+        startOverlay.classList.add('hidden');
+        joystickZone.style.display = 'flex';
+        gameState = 'playing';
+      });
+
+      nextLevelBtn.addEventListener('click', () => {
+        AudioSys.init();
+        currentLevel++;
+        winOverlay.classList.add('hidden');
+        buildLevel(currentLevel);
+        gameState = 'playing';
+      });
+
+      audioBtn.addEventListener('click', () => {
+        AudioSys.init();
+        AudioSys.toggleMute();
+      });
+
+      function triggerLevelWin() {
+        gameState = 'won';
+        handleJoyEnd();
+        AudioSys.playJewelCollect();
+
+        const info = getJewelForLevel(currentLevel);
+        const nextDim = Math.min(7 + (currentLevel + 1) * 2, 21);
+
+        document.getElementById('win-title').textContent = `${info.short} Claimed!`;
+        document.getElementById('win-subtitle').textContent =
+          `You conquered Level ${currentLevel} and claimed the ${info.name} jewel.`;
+        document.getElementById('win-next-meta').textContent =
+          `Next Maze: ${nextDim} × ${nextDim}`;
+        document.getElementById('win-jewel-svg').setAttribute('fill', info.hex);
+        document.getElementById('win-jewel-badge').style.setProperty('--jewel-glow', `${info.hex}99`);
+
+        winOverlay.classList.remove('hidden');
+      }
+
+      // ============================================================
+      // MAIN ANIMATION LOOP
+      // ============================================================
+      function updateTorchesAndJewel(timeSec) {
+        // Animate all torch flames
+        for (let i = 0; i < torches.length; i++) {
+          const t = torches[i];
+          const flick = Math.sin(timeSec * 11 + t.phase) * 0.14 + Math.cos(timeSec * 19 + t.phase) * 0.08;
+          t.flameMesh.scale.set(1 + flick * 0.45, 1 + flick * 0.9, 1 + flick * 0.45);
+          t.innerFlame.scale.set(1 + flick * 0.3, 1 + flick * 0.7, 1 + flick * 0.3);
+        }
+
+        // Reassign dynamic light pool to the closest torches around player
+        if (torches.length > 0) {
+          const sorted = torches
+            .map((t) => ({
+              t,
+              dSq: (t.pos.x - player.x) ** 2 + (t.pos.z - player.z) ** 2
+            }))
+            .sort((a, b) => a.dSq - b.dSq);
+
+          for (let i = 0; i < torchLightPool.length; i++) {
+            if (i < sorted.length) {
+              const target = sorted[i].t;
+              const light = torchLightPool[i];
+              light.position.copy(target.pos);
+              light.intensity = 1.75 + Math.sin(timeSec * 10 + target.phase) * 0.32 + Math.cos(timeSec * 23 + target.phase) * 0.16;
+            } else {
+              torchLightPool[i].intensity = 0;
+            }
+          }
+        }
+
+        // Animate jewel
+        if (jewelMesh) {
+          jewelMesh.rotation.y = timeSec * 1.4;
+          jewelMesh.rotation.x = Math.sin(timeSec * 1.1) * 0.18;
+          jewelMesh.position.y = 1.7 + Math.sin(timeSec * 2.2) * 0.14;
+        }
+        if (jewelParticles) {
+          jewelParticles.rotation.y = -timeSec * 0.55;
+        }
+        if (jewelGlowLight) {
+          jewelGlowLight.intensity = 3.2 + Math.sin(timeSec * 3.0) * 0.65;
+        }
+      }
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+
+        const dt = Math.min((now - lastTime) / 1000 || 0.016, 0.05);
+        lastTime = now;
+        const timeSec = now * 0.001;
+
+        if (gameState === 'playing') {
+          let moveInput = 0;
+          let turnInput = 0;
+
+          // Joystick
+          if (joyInput.active) {
+            moveInput -= joyInput.y; // Dragging up (negative y) moves forward
+            turnInput -= joyInput.x; // Dragging right (positive x) turns right (negative yaw)
+          }
+
+          // Keyboard bonus
+          if (keys['KeyW'] || keys['ArrowUp']) moveInput += 1;
+          if (keys['KeyS'] || keys['ArrowDown']) moveInput -= 1;
+          if (keys['KeyA'] || keys['ArrowLeft']) turnInput += 1;
+          if (keys['KeyD'] || keys['ArrowRight']) turnInput -= 1;
+
+          // Clamp combined inputs
+          moveInput = Math.max(-1, Math.min(1, moveInput));
+          turnInput = Math.max(-1, Math.min(1, turnInput));
+
+          const turnSpeed = 2.25;
+          const moveSpeed = 3.9;
+
+          player.yaw += turnInput * turnSpeed * dt;
+
+          if (Math.abs(moveInput) > 0.05) {
+            const forwardX = -Math.sin(player.yaw);
+            const forwardZ = -Math.cos(player.yaw);
+            const stepX = forwardX * moveInput * moveSpeed * dt;
+            const stepZ = forwardZ * moveInput * moveSpeed * dt;
+
+            // Axis-separated collision for smooth wall sliding
+            if (canMoveTo(player.x + stepX, player.z)) {
+              player.x += stepX;
+            }
+            if (canMoveTo(player.x, player.z + stepZ)) {
+              player.z += stepZ;
+            }
+
+            player.bobPhase += dt * 10 * Math.abs(moveInput);
+            player.stepAccum += dt * Math.abs(moveInput);
+            if (player.stepAccum > 0.48) {
+              player.stepAccum = 0;
+              AudioSys.playFootstep();
+            }
+
+            revealMapAroundPlayer();
+          }
+
+          updateCameraTransform();
+          renderMinimap();
+
+          // Check jewel collection
+          const distToJewel = Math.hypot(player.x - jewelWorldPos.x, player.z - jewelWorldPos.z);
+          if (distToJewel < 1.35) {
+            triggerLevelWin();
+          }
+        } else if (gameState === 'menu') {
+          // Gentle torch-lit sway while on start screen
+          camera.rotation.y = player.yaw + Math.sin(timeSec * 0.45) * 0.22;
+        }
+
+        updateTorchesAndJewel(timeSec);
+        renderer.render(scene, camera);
+      }
+
+      // ============================================================
+      // BOOTSTRAP
+      // ============================================================
+      window.addEventListener('load', () => {
+        initThree();
+        buildLevel(currentLevel);
+        lastTime = performance.now();
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>
