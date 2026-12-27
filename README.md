@@ -1,20 +1,21 @@
-# Catacomb Jewel — 3D Underground Maze
+# Catacomb Jewel — Multi-Level 3D Underground Maze
 
-A single-file 3D first-person underground stone maze game built with Three.js, designed for Safari (iOS, iPadOS, macOS) and easy hosting on GitHub Pages.
+A multi-tier 3D first-person underground stone maze game built with Three.js, designed for Safari (iOS, iPadOS, macOS) and easy hosting on GitHub Pages.
+
+## What's New
+- **Multi-level catacombs (Lower Vault + Upper Tier)**: explore stepped staircases going up and down, timber/stone bridges spanning open corridors, and railed balconies looking onto lower levels.
+- **Expanded vertical look**: swipe up/down to inspect balconies and lower vaults (or tap the `⌖` button to re-level your horizon).
+- **Floor-aware HUD & minimap**: shows your current tier (`Lower Vault`, `Stepped Stairs`, `Upper Balcony`, `Stone Bridge`) and colour-codes stairs (gold) and bridges (teal) on the minimap.
+- **Surface-aware footstep audio**: distinct stone, timber bridge, and water puddle footsteps.
 
 ## Features
-- **First-person 3D stone labyrinth** with 5 procedural mossy stone wall variants, bump maps, and cobwebs tucked into corners.
-- **Realistic burning torches** with animated GLSL flame shaders, iron sconces, glowing embers, and brighter dynamic flickering light.
-- **Reflective floor puddles** with animated ripples and water-splash footstep audio.
-- **Underground creatures & audio**: scurrying rats that squeak, spiders skittering on the floor or dangling from the ceiling that chitter, and bats that suddenly swoop out and screech when you get close.
-- **Jewel heist & far-end exit door**: claim the jewel at the centre of the maze to unlock the heavy iron-bound exit door at the opposite end of the labyrinth!
-- **Safari zoom protection**: blocks accidental pinch-zoom and double-tap zoom on iOS/iPadOS Safari.
-- **Virtual joystick** for smooth touch movement & turning (plus swipe-to-look and WASD / Arrow keys on desktop).
-- **Fog-of-war minimap** at the top of the screen that reveals corridors as you explore and marks the exit door once unlocked.
+- 5 procedural mossy stone wall variants with bump maps and corner cobwebs.
+- Animated GLSL torch flames, glowing embers, and flickering point lights.
+- Scurrying rats, floor/ceiling spiders, and swooping bats with procedural Web Audio.
+- Jewel heist at the centre unlocking the iron-bound exit door at the far end.
+- Safari pinch-zoom and double-tap zoom protection + virtual joystick.
 
-## How to Host on GitHub Pages
+## Upload to GitHub Pages
 1. Create a new repository on GitHub.
-2. Upload `index.html` and `README.md` to the root of the repository.
-3. Go to **Settings → Pages**.
-4. Under **Build and deployment**, set **Source** to **Deploy from a branch**, select **main** (root `/`), and click **Save**.
-5. Open the published URL in Safari on iPhone, iPad, or Mac and play!
+2. Extract `catacomb-jewel-multilevel.zip` and upload `index.html` and `README.md` to the repository root.
+3. Go to **Settings → Pages**, set **Source** to **Deploy from a branch** (`main` / `/`), and save.
