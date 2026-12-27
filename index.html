@@ -922,6 +922,8 @@ function generateMaze(lvl) {
   }
 
   // Connect upper-tier cells to lower-tier cells with stepped ramps
+  // Only place a ramp where the lower cell is a straight corridor/alcove aligned with the stair
+  // so it never blocks a cross-passage or doorway.
   const rampDirs = [
     { dir: 'N', dx: 0, dz: -1 },
     { dir: 'S', dx: 0, dz: 1 },
@@ -929,17 +931,37 @@ function generateMaze(lvl) {
     { dir: 'W', dx: -1, dz: 0 }
   ];
 
+  function isSafeForRamp(rx, rz, rampDir) {
+    if (maze[rz][rx] !== 0 || tierGrid[rz][rx] !== 0 || rampGrid[rz][rx]) return false;
+    if ((rx === 1 && rz === 1) || (rx === exitCell.x && rz === exitCell.z)) return false;
+    if (Math.hypot(rx - centerCell.x, rz - centerCell.z) <= 1.6) return false;
+
+    const isNS = (rampDir === 'N' || rampDir === 'S');
+    // Check perpendicular sides: if either side is open, a stair here would block a side passage
+    if (isNS) {
+      if (maze[rz][rx - 1] === 0 || maze[rz][rx + 1] === 0) return false;
+    } else {
+      if (maze[rz - 1][rx] === 0 || maze[rz + 1][rx] === 0) return false;
+    }
+
+    // Check the bottom entry cell of the stair: it must also be open and lower-tier (not another ramp/wall)
+    const entryX = rampDir === 'E' ? rx - 1 : rampDir === 'W' ? rx + 1 : rx;
+    const entryZ = rampDir === 'S' ? rz - 1 : rampDir === 'N' ? rz + 1 : rz;
+    if (maze[entryZ]?.[entryX] !== 0 || tierGrid[entryZ]?.[entryX] !== 0 || rampGrid[entryZ]?.[entryX]) return false;
+
+    return true;
+  }
+
   for (let z = 1; z < mazeSize - 1; z++) {
     for (let x = 1; x < mazeSize - 1; x++) {
       if (maze[z][x] !== 0 || tierGrid[z][x] !== 1) continue;
-      // Check if adjacent to a lower-tier cell
       const adjLow = rampDirs.filter(d => {
-        const nx = x + d.dx, nz = z + d.dz;
-        return maze[nz][nx] === 0 && tierGrid[nz][nx] === 0 && !rampGrid[nz][nx];
+        const rx = x + d.dx, rz = z + d.dz;
+        const oppDir = d.dir === 'N' ? 'S' : d.dir === 'S' ? 'N' : d.dir === 'E' ? 'W' : 'E';
+        return isSafeForRamp(rx, rz, oppDir);
       });
-      if (adjLow.length > 0 && Math.random() < 0.65) {
+      if (adjLow.length > 0 && Math.random() < 0.72) {
         const pick = adjLow[Math.floor(Math.random() * adjLow.length)];
-        // Place ramp on the lower cell pointing up into this upper cell
         const rx = x + pick.dx, rz = z + pick.dz;
         const oppDir = pick.dir === 'N' ? 'S' : pick.dir === 'S' ? 'N' : pick.dir === 'E' ? 'W' : 'E';
         rampGrid[rz][rx] = { dir: oppDir, lowTier: 0 };
