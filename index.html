@@ -1448,10 +1448,17 @@ function isWallAt(wx, wz, radius = PLAYER_RADIUS, fromY = null) {
   for (const [cx, cz] of checks) {
     const gx = Math.round(cx / CELL_SIZE), gz = Math.round(cz / CELL_SIZE);
     if (gx < 0 || gz < 0 || gx >= mazeSize || gz >= mazeSize || maze[gz][gx] === 1) return true;
-    // Block abrupt vertical jumps onto/off upper tiers unless walking on a ramp
+    // Only block moving UP onto an upper tier/bridge without a ramp;
+    // always allow walking underneath a bridge on the lower vault (fromY < TIER_HEIGHT * 0.5).
     if (fromY !== null) {
       const targetY = getGroundHeightAt(cx, cz);
-      if (Math.abs(targetY - fromY) > 1.35) return true;
+      const isUpperCell = tierGrid[gz][gx] === 1 && !rampGrid[gz][gx];
+      if (fromY < TIER_HEIGHT * 0.5 && isUpperCell && targetY > fromY + 1.35) {
+        return true;
+      }
+      if (fromY >= TIER_HEIGHT * 0.5 && !isUpperCell && !rampGrid[gz][gx] && fromY - targetY > 1.35) {
+        return true;
+      }
     }
   }
   return false;
