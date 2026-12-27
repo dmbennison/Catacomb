@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>Catacomb Jewel — 3D Underground Maze</title>
@@ -19,10 +19,14 @@
     padding: 0;
     width: 100%;
     height: 100%;
+    position: fixed;
+    inset: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     background: #070606;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Georgia, serif;
     color: #f3e6d0;
+    -webkit-text-size-adjust: 100%;
   }
   #game-canvas {
     display: block;
@@ -30,6 +34,7 @@
     height: 100%;
     position: fixed;
     inset: 0;
+    touch-action: none;
   }
 
   /* HUD Top Bar */
@@ -158,6 +163,7 @@
     height: 132px;
     z-index: 12;
     pointer-events: auto;
+    touch-action: none;
   }
   #joystick-base {
     width: 100%;
@@ -214,7 +220,7 @@
     position: fixed;
     inset: 0;
     pointer-events: none;
-    background: radial-gradient(circle at center, transparent 52%, rgba(0, 0, 0, 0.68) 100%);
+    background: radial-gradient(circle at center, transparent 58%, rgba(0, 0, 0, 0.52) 100%);
     z-index: 5;
   }
 
@@ -317,7 +323,7 @@
 <!-- Start Overlay -->
 <div id="start-overlay" class="overlay">
   <h1>Catacomb Jewel</h1>
-  <p>Descend through the iron-bound door into a torchlit labyrinth of mossy stone. Watch out for scurrying rats, lurking spiders, and swooping bats as you claim the jewel at the centre—then escape back through the start door!</p>
+  <p>Explore a torchlit stone labyrinth draped in cobwebs and moss. Watch out for scurrying rats, lurking spiders, and swooping bats as you claim the jewel at the centre—then escape through the iron-bound exit door at the far end of the maze!</p>
   <button id="start-btn" class="btn-primary">Enter the Maze</button>
 </div>
 
@@ -325,7 +331,7 @@
 <div id="win-overlay" class="overlay hidden">
   <div class="level-badge"><span id="win-dot" style="width:10px;height:10px;border-radius:50%;display:inline-block;"></span><span id="win-badge-text">Escaped!</span></div>
   <h1 id="win-title">Level Complete</h1>
-  <p id="win-desc">You escaped through the door with the jewel. The deeper catacomb awaits.</p>
+  <p id="win-desc">You escaped through the exit door with the jewel. The deeper catacomb awaits.</p>
   <button id="next-btn" class="btn-primary">Next Level</button>
 </div>
 
@@ -338,6 +344,22 @@
 </script>
 <script type="module">
 import * as THREE from 'three';
+
+// -----------------------------------------------------------------------------
+// PREVENT SAFARI PINCH-ZOOM / DOUBLE-TAP ZOOM / GESTURE ZOOM
+// -----------------------------------------------------------------------------
+document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('gestureend', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', (e) => {
+  if (e.touches.length > 1) e.preventDefault();
+}, { passive: false });
+let lastTouchEnd = 0;
+document.addEventListener('touchend', (e) => {
+  const now = Date.now();
+  if (now - lastTouchEnd <= 320) e.preventDefault();
+  lastTouchEnd = now;
+}, { passive: false });
 
 // -----------------------------------------------------------------------------
 // CONFIGURATION & JEWEL PALETTE
@@ -369,6 +391,7 @@ let maze = [];
 let revealed = [];
 let puddleGrid = [];
 let centerCell = { x: 7, z: 7 };
+let exitCell = { x: 13, z: 13 };
 let playerYaw = 0;
 let playerPitch = 0;
 let isPlaying = false;
@@ -405,6 +428,7 @@ let wallMaterials = [];
 let floorMaterial = null;
 let ceilingMaterial = null;
 let puddleMaterial = null;
+let cobwebMaterial = null;
 
 // Input state
 const keys = {};
@@ -512,7 +536,6 @@ function playJewelSound() {
 function playDoorUnlockSound() {
   if (muted || !audioCtx) return;
   const now = audioCtx.currentTime;
-  // Heavy stone/iron creak
   const osc = audioCtx.createOscillator();
   const gain = audioCtx.createGain();
   osc.type = 'sawtooth';
@@ -554,7 +577,6 @@ function playRatSqueak(vol = 0.06) {
 function playBatScreech() {
   if (muted || !audioCtx) return;
   const now = audioCtx.currentTime;
-  // Wing flutter bursts
   for (let f = 0; f < 4; f++) {
     const t = now + f * 0.075;
     const len = Math.floor(audioCtx.sampleRate * 0.055);
@@ -574,7 +596,6 @@ function playBatScreech() {
     src.connect(filt).connect(g).connect(audioCtx.destination);
     src.start(t);
   }
-  // High-pitched screech
   const osc = audioCtx.createOscillator();
   const gain = audioCtx.createGain();
   osc.type = 'sawtooth';
@@ -612,7 +633,7 @@ function playSpiderChitter(vol = 0.055) {
 }
 
 // -----------------------------------------------------------------------------
-// PROCEDURAL DETAILED STONE, MOSS, & FLOOR TEXTURES (5 Wall Variants)
+// PROCEDURAL DETAILED STONE, MOSS, FLOOR & COBWEB TEXTURES
 // -----------------------------------------------------------------------------
 function seededRand(seed) {
   let s = seed >>> 0;
@@ -701,17 +722,17 @@ function createWallVariant(variantIndex) {
   bumpCanvas.height = size;
   const bCtx = bumpCanvas.getContext('2d');
 
-  ctx.fillStyle = '#181412';
+  ctx.fillStyle = '#1f1a17';
   ctx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#1e1e1e';
   bCtx.fillRect(0, 0, size, size);
 
   const palettes = [
-    { base: [104, 96, 86],   spread: 26, rows: 7,  moss: 0.45, stain: 0.25 },
-    { base: [84, 86, 74],    spread: 28, rows: 6,  moss: 0.95, stain: 0.48 },
-    { base: [74, 76, 82],    spread: 24, rows: 10, moss: 0.35, stain: 0.35 },
-    { base: [112, 98, 82],   spread: 32, rows: 8,  moss: 0.65, stain: 0.20 },
-    { base: [96, 86, 78],    spread: 28, rows: 5,  moss: 0.55, stain: 0.60 }
+    { base: [118, 108, 96],  spread: 26, rows: 7,  moss: 0.45, stain: 0.25 },
+    { base: [96, 98, 84],    spread: 28, rows: 6,  moss: 0.95, stain: 0.48 },
+    { base: [88, 90, 96],    spread: 24, rows: 10, moss: 0.35, stain: 0.35 },
+    { base: [124, 110, 92],  spread: 32, rows: 8,  moss: 0.65, stain: 0.20 },
+    { base: [108, 98, 88],   spread: 28, rows: 5,  moss: 0.55, stain: 0.60 }
   ];
   const pal = palettes[variantIndex % palettes.length];
   const rowH = size / pal.rows;
@@ -723,9 +744,9 @@ function createWallVariant(variantIndex) {
       const w = (variantIndex === 2 ? 78 : 88) + rng() * (variantIndex === 4 ? 110 : 72);
       const h = rowH - (4 + rng() * 4);
       const jitter = (rng() - 0.5) * pal.spread;
-      const cr = Math.max(30, Math.min(180, pal.base[0] + jitter + (rng() - 0.5) * 14));
-      const cg = Math.max(30, Math.min(175, pal.base[1] + jitter + (rng() - 0.5) * 12));
-      const cb = Math.max(28, Math.min(165, pal.base[2] + jitter + (rng() - 0.5) * 14));
+      const cr = Math.max(35, Math.min(190, pal.base[0] + jitter + (rng() - 0.5) * 14));
+      const cg = Math.max(35, Math.min(185, pal.base[1] + jitter + (rng() - 0.5) * 12));
+      const cb = Math.max(32, Math.min(175, pal.base[2] + jitter + (rng() - 0.5) * 14));
 
       const px = x + 3;
       const py = y + 3;
@@ -758,7 +779,7 @@ function createWallVariant(variantIndex) {
         const fy = py + rng() * ph;
         const fs = 1 + rng() * 4;
         const dark = rng() > 0.35;
-        ctx.fillStyle = dark ? 'rgba(0,0,0,0.16)' : 'rgba(255,245,220,0.08)';
+        ctx.fillStyle = dark ? 'rgba(0,0,0,0.16)' : 'rgba(255,245,220,0.09)';
         ctx.fillRect(fx, fy, fs, fs);
         bCtx.fillStyle = dark ? 'rgba(0,0,0,0.28)' : 'rgba(255,255,255,0.22)';
         bCtx.fillRect(fx, fy, fs, fs);
@@ -785,7 +806,7 @@ function createWallVariant(variantIndex) {
     const sx = rng() * size;
     const sw = 12 + rng() * 28;
     const sg = ctx.createLinearGradient(sx, 0, sx, size * 0.78);
-    sg.addColorStop(0, 'rgba(10, 14, 12, 0.36)');
+    sg.addColorStop(0, 'rgba(10, 14, 12, 0.34)');
     sg.addColorStop(1, 'rgba(10, 14, 12, 0)');
     ctx.fillStyle = sg;
     ctx.fillRect(sx, 0, sw, size * 0.78);
@@ -804,8 +825,57 @@ function createWallVariant(variantIndex) {
     map,
     bumpMap,
     bumpScale: 0.085,
-    roughness: 0.9 - pal.stain * 0.14,
+    roughness: 0.88 - pal.stain * 0.14,
     metalness: 0.04
+  });
+}
+
+function createCobwebMaterial() {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.strokeStyle = 'rgba(225, 222, 215, 0.62)';
+  const spokes = 8;
+  // Corner web anchored at (0, 0)
+  for (let i = 0; i <= spokes; i++) {
+    const a = (i / spokes) * (Math.PI * 0.5);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * size * 0.98, Math.sin(a) * size * 0.98);
+    ctx.stroke();
+  }
+  // Curved concentric silk rings
+  for (let r = 28; r < size * 0.95; r += 26) {
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    for (let i = 0; i <= spokes; i++) {
+      const a = (i / spokes) * (Math.PI * 0.5);
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else {
+        const prevA = ((i - 1) / spokes) * (Math.PI * 0.5);
+        const midA = (a + prevA) * 0.5;
+        const sag = r * 0.86;
+        ctx.quadraticCurveTo(Math.cos(midA) * sag, Math.sin(midA) * sag, px, py);
+      }
+    }
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.DoubleSide,
+    depthWrite: false
   });
 }
 
@@ -815,7 +885,7 @@ function buildSharedMaterials() {
 
   const floorTex = makeCanvasTex(512, (ctx, size) => {
     const rng = seededRand(8881);
-    ctx.fillStyle = '#1d1916';
+    ctx.fillStyle = '#241f1b';
     ctx.fillRect(0, 0, size, size);
     const grid = 6;
     const step = size / grid;
@@ -824,37 +894,38 @@ function buildSharedMaterials() {
         const px = x * step + 3;
         const py = y * step + 3;
         const ps = step - 6;
-        const v = 54 + Math.floor(rng() * 28);
+        const v = 64 + Math.floor(rng() * 28);
         ctx.fillStyle = `rgb(${v + 6}, ${v + 2}, ${v - 2})`;
         ctx.beginPath();
         ctx.roundRect(px, py, ps, ps, 7);
         ctx.fill();
         if (rng() < 0.25) drawMossCluster(ctx, px + rng() * ps, py + rng() * ps, 10, rng, 0.55);
         for (let k = 0; k < 14; k++) {
-          ctx.fillStyle = rng() > 0.5 ? 'rgba(0,0,0,0.18)' : 'rgba(255,240,210,0.06)';
+          ctx.fillStyle = rng() > 0.5 ? 'rgba(0,0,0,0.16)' : 'rgba(255,240,210,0.08)';
           ctx.fillRect(px + rng() * ps, py + rng() * ps, 3, 3);
         }
       }
     }
   }, [1, 1], true);
 
-  floorMaterial = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.88, metalness: 0.08 });
+  floorMaterial = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.86, metalness: 0.08 });
 
   const ceilTex = makeCanvasTex(256, (ctx, size) => {
     const rng = seededRand(4412);
-    ctx.fillStyle = '#141110';
+    ctx.fillStyle = '#1b1715';
     ctx.fillRect(0, 0, size, size);
     for (let i = 0; i < 400; i++) {
-      const v = 22 + Math.floor(rng() * 24);
+      const v = 30 + Math.floor(rng() * 26);
       ctx.fillStyle = `rgb(${v + 4}, ${v}, ${v - 2})`;
       ctx.fillRect(rng() * size, rng() * size, 6 + rng() * 14, 6 + rng() * 14);
     }
   }, [1, 1], true);
 
-  ceilingMaterial = new THREE.MeshStandardMaterial({ map: ceilTex, roughness: 0.98, metalness: 0.02 });
+  ceilingMaterial = new THREE.MeshStandardMaterial({ map: ceilTex, roughness: 0.96, metalness: 0.02 });
   puddleMaterial = new THREE.MeshStandardMaterial({
-    color: 0x1a282e, roughness: 0.07, metalness: 0.88, transparent: true, opacity: 0.72
+    color: 0x1e3038, roughness: 0.07, metalness: 0.88, transparent: true, opacity: 0.72
   });
+  cobwebMaterial = createCobwebMaterial();
 }
 
 // -----------------------------------------------------------------------------
@@ -864,6 +935,8 @@ function generateMaze(lvl) {
   mazeSize = Math.min(35, 11 + lvl * 4);
   if (mazeSize % 2 === 0) mazeSize++;
   centerCell = { x: Math.floor(mazeSize / 2), z: Math.floor(mazeSize / 2) };
+  // Exit door sits at the far opposite end of the maze from start (1, 1)
+  exitCell = { x: mazeSize - 2, z: mazeSize - 2 };
 
   maze = Array.from({ length: mazeSize }, () => Array(mazeSize).fill(1));
   revealed = Array.from({ length: mazeSize }, () => Array(mazeSize).fill(false));
@@ -900,6 +973,9 @@ function generateMaze(lvl) {
     }
   }
 
+  // Ensure the far-end exit cell is definitely open
+  maze[exitCell.z][exitCell.x] = 0;
+
   const extraLoops = Math.floor(mazeSize * (0.45 + lvl * 0.1));
   for (let i = 0; i < extraLoops; i++) {
     const rx = 2 + Math.floor(Math.random() * (mazeSize - 4));
@@ -913,100 +989,109 @@ function generateMaze(lvl) {
 }
 
 // -----------------------------------------------------------------------------
-// EXIT / START DOOR IN THE WALL
+// EXIT DOOR AT THE FAR END OF THE MAZE
 // -----------------------------------------------------------------------------
-function buildStartDoor() {
+function buildExitDoor() {
   const group = new THREE.Group();
-  // Place embedded in the north wall (z = 0) facing into cell (1, 1) (+Z)
-  const wx = 1 * CELL_SIZE;
-  const wz = 0.5 * CELL_SIZE + 0.04;
+  // Embedded in the far south outer wall (z = mazeSize - 1) facing north (-Z) into exitCell
+  const wx = exitCell.x * CELL_SIZE;
+  const wz = (exitCell.z + 0.5) * CELL_SIZE - 0.04;
   group.position.set(wx, 0, wz);
+  group.rotation.y = Math.PI; // face into the maze (-Z)
 
-  const stoneFrameMat = new THREE.MeshStandardMaterial({ color: 0x3b352f, roughness: 0.9, metalness: 0.05 });
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3d2415, roughness: 0.85, metalness: 0.08 });
-  const ironMat = new THREE.MeshStandardMaterial({ color: 0x1a1918, roughness: 0.55, metalness: 0.85 });
+  const stoneFrameMat = new THREE.MeshStandardMaterial({ color: 0x453e37, roughness: 0.88, metalness: 0.05 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x4a2c19, roughness: 0.82, metalness: 0.08 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x1e1d1c, roughness: 0.55, metalness: 0.85 });
 
-  // Heavy arched stone surround
   const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.55, 0.24), stoneFrameMat);
   leftPillar.position.set(-0.92, 1.275, 0);
-  group.add(leftPillar);
-
   const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.55, 0.24), stoneFrameMat);
   rightPillar.position.set(0.92, 1.275, 0);
-  group.add(rightPillar);
-
   const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.36, 0.28), stoneFrameMat);
   lintel.position.set(0, 2.56, 0.02);
-  group.add(lintel);
+  group.add(leftPillar, rightPillar, lintel);
 
-  // Oak plank door
   const doorSlab = new THREE.Mesh(new THREE.BoxGeometry(1.56, 2.4, 0.1), woodMat);
   doorSlab.position.set(0, 1.2, -0.02);
   group.add(doorSlab);
 
-  // Iron hinge straps & studs
   for (const hy of [0.65, 1.75]) {
     const strap = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.11, 0.13), ironMat);
     strap.position.set(0, hy, 0.02);
     group.add(strap);
   }
 
-  // Iron ring handle
   const handle = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 8, 16), ironMat);
   handle.position.set(0.45, 1.15, 0.08);
   group.add(handle);
 
-  // Magical seal ring that lights up bright emerald/gold once jewel is collected
-  const sealMat = new THREE.MeshBasicMaterial({ color: 0x554422, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+  const sealMat = new THREE.MeshBasicMaterial({ color: 0xaa6633, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
   doorSealRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.44, 24), sealMat);
   doorSealRing.position.set(0, 1.25, 0.07);
   group.add(doorSealRing);
 
-  // Local door light (dims while locked, glows brightly when unlocked)
-  doorGlowLight = new THREE.PointLight(0xffb85c, 1.1, 8, 1.5);
-  doorGlowLight.position.set(0, 1.8, 0.65);
+  doorGlowLight = new THREE.PointLight(0xffb85c, 1.8, 10, 1.4);
+  doorGlowLight.position.set(0, 1.8, 0.75);
   group.add(doorGlowLight);
 
-  doorPos.set(wx, PLAYER_HEIGHT, wz + 0.85);
+  doorPos.set(wx, PLAYER_HEIGHT, wz - 0.85);
   return group;
 }
 
 // -----------------------------------------------------------------------------
-// CREATURES: RATS, SPIDERS, BATS
+// COBWEBS IN CORNERS
+// -----------------------------------------------------------------------------
+function buildCobweb(wx, wz, cornerX, cornerZ) {
+  const geo = new THREE.PlaneGeometry(1.25, 1.25);
+  const mesh = new THREE.Mesh(geo, cobwebMaterial);
+  // Position high up in the wall/ceiling corner
+  const x = wx + cornerX * (CELL_SIZE * 0.5 - 0.36);
+  const z = wz + cornerZ * (CELL_SIZE * 0.5 - 0.36);
+  mesh.position.set(x, WALL_HEIGHT - 0.58, z);
+
+  // Angle diagonally across the corner so it's visible from corridor approaches
+  const rotY = Math.atan2(-cornerX, -cornerZ);
+  mesh.rotation.y = rotY;
+  mesh.rotation.x = 0.08;
+  return mesh;
+}
+
+// -----------------------------------------------------------------------------
+// CREATURES: RATS, SPIDERS, BATS (Slightly brighter for better visibility)
 // -----------------------------------------------------------------------------
 function createRatMesh() {
   const g = new THREE.Group();
-  const furMat = new THREE.MeshStandardMaterial({ color: 0x453b34, roughness: 0.9 });
-  const tailMat = new THREE.MeshStandardMaterial({ color: 0x8f6b64, roughness: 0.8 });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3b2f });
+  const furMat = new THREE.MeshStandardMaterial({ color: 0x6b5c50, roughness: 0.85 });
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0xb0847b, roughness: 0.8 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff4538 });
 
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 7), furMat);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 7), furMat);
   body.scale.set(0.75, 0.65, 1.55);
-  body.position.set(0, 0.09, 0);
+  body.position.set(0, 0.1, 0);
   g.add(body);
 
-  const head = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.16, 7), furMat);
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.17, 7), furMat);
   head.rotation.x = Math.PI / 2;
-  head.position.set(0, 0.09, 0.22);
+  head.position.set(0, 0.1, 0.23);
   g.add(head);
 
-  const earGeo = new THREE.CircleGeometry(0.04, 6);
+  const earGeo = new THREE.CircleGeometry(0.044, 6);
   const earL = new THREE.Mesh(earGeo, tailMat);
-  earL.position.set(-0.05, 0.15, 0.14);
+  earL.position.set(-0.052, 0.16, 0.145);
   const earR = new THREE.Mesh(earGeo, tailMat);
-  earR.position.set(0.05, 0.15, 0.14);
+  earR.position.set(0.052, 0.16, 0.145);
   g.add(earL, earR);
 
-  const eyeGeo = new THREE.SphereGeometry(0.014, 5, 5);
+  const eyeGeo = new THREE.SphereGeometry(0.016, 5, 5);
   const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeL.position.set(-0.032, 0.11, 0.23);
+  eyeL.position.set(-0.034, 0.12, 0.24);
   const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
-  eyeR.position.set(0.032, 0.11, 0.23);
+  eyeR.position.set(0.034, 0.12, 0.24);
   g.add(eyeL, eyeR);
 
-  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.02, 0.34, 5), tailMat);
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.022, 0.36, 5), tailMat);
   tail.rotation.x = Math.PI / 2 + 0.12;
-  tail.position.set(0, 0.06, -0.3);
+  tail.position.set(0, 0.065, -0.32);
   g.add(tail);
 
   return { group: g, tail };
@@ -1014,35 +1099,35 @@ function createRatMesh() {
 
 function createSpiderMesh() {
   const g = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x161414, roughness: 0.55, metalness: 0.2 });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2b2424, roughness: 0.5, metalness: 0.25 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3333 });
 
-  const abdomen = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 7), bodyMat);
+  const abdomen = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 7), bodyMat);
   abdomen.scale.set(0.95, 0.85, 1.2);
-  abdomen.position.set(0, 0.14, -0.1);
+  abdomen.position.set(0, 0.16, -0.1);
   g.add(abdomen);
 
-  const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.1, 7, 6), bodyMat);
-  thorax.position.set(0, 0.13, 0.1);
+  const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.11, 7, 6), bodyMat);
+  thorax.position.set(0, 0.15, 0.11);
   g.add(thorax);
 
-  const eyeGeo = new THREE.SphereGeometry(0.018, 5, 5);
-  for (const ox of [-0.04, 0.04]) {
+  const eyeGeo = new THREE.SphereGeometry(0.02, 5, 5);
+  for (const ox of [-0.044, 0.044]) {
     const e = new THREE.Mesh(eyeGeo, eyeMat);
-    e.position.set(ox, 0.15, 0.185);
+    e.position.set(ox, 0.17, 0.2);
     g.add(e);
   }
 
   const legs = [];
-  const legGeo = new THREE.CylinderGeometry(0.013, 0.008, 0.42, 5);
+  const legGeo = new THREE.CylinderGeometry(0.015, 0.009, 0.45, 5);
   for (let side of [-1, 1]) {
     for (let i = 0; i < 4; i++) {
       const legPivot = new THREE.Group();
       const angle = (i - 1.5) * 0.42;
-      legPivot.position.set(side * 0.08, 0.14, 0.04 - i * 0.055);
+      legPivot.position.set(side * 0.085, 0.15, 0.04 - i * 0.055);
       const legMesh = new THREE.Mesh(legGeo, bodyMat);
       legMesh.rotation.z = side * -1.05;
-      legMesh.position.set(side * 0.18, -0.02, 0);
+      legMesh.position.set(side * 0.19, -0.02, 0);
       legPivot.add(legMesh);
       legPivot.rotation.y = side * angle;
       g.add(legPivot);
@@ -1054,26 +1139,25 @@ function createSpiderMesh() {
 
 function createBatMesh() {
   const g = new THREE.Group();
-  const batMat = new THREE.MeshStandardMaterial({ color: 0x221b1d, roughness: 0.85, side: THREE.DoubleSide });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffd040 });
+  const batMat = new THREE.MeshStandardMaterial({ color: 0x3b2f34, roughness: 0.8, side: THREE.DoubleSide });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffe055 });
 
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.1, 7, 6), batMat);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.11, 7, 6), batMat);
   body.scale.set(0.8, 1.0, 1.25);
   g.add(body);
 
-  const eyeGeo = new THREE.SphereGeometry(0.018, 5, 5);
+  const eyeGeo = new THREE.SphereGeometry(0.022, 5, 5);
   const eL = new THREE.Mesh(eyeGeo, eyeMat);
-  eL.position.set(-0.035, 0.03, 0.1);
+  eL.position.set(-0.038, 0.035, 0.11);
   const eR = new THREE.Mesh(eyeGeo, eyeMat);
-  eR.position.set(0.035, 0.03, 0.1);
+  eR.position.set(0.038, 0.035, 0.11);
   g.add(eL, eR);
 
-  // Triangular wing pivots
   const wingGeo = new THREE.BufferGeometry();
   const verts = new Float32Array([
     0, 0, 0.06,
-    0.42, 0.04, 0.02,
-    0.26, -0.08, -0.18
+    0.46, 0.04, 0.02,
+    0.29, -0.08, -0.19
   ]);
   wingGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
   wingGeo.computeVertexNormals();
@@ -1100,13 +1184,12 @@ function spawnCreatures() {
   const openCells = [];
   for (let z = 1; z < mazeSize - 1; z++) {
     for (let x = 1; x < mazeSize - 1; x++) {
-      if (maze[z][x] === 0 && !(x === 1 && z === 1) && Math.hypot(x - centerCell.x, z - centerCell.z) > 1.8) {
+      if (maze[z][x] === 0 && !(x === 1 && z === 1) && !(x === exitCell.x && z === exitCell.z) && Math.hypot(x - centerCell.x, z - centerCell.z) > 1.8) {
         openCells.push({ x, z });
       }
     }
   }
-  const shuffle = (arr) => arr.sort(() => Math.random() - 0.5);
-  shuffle(openCells);
+  openCells.sort(() => Math.random() - 0.5);
 
   const ratCount = Math.min(10, 4 + level);
   for (let i = 0; i < ratCount && openCells.length > 0; i++) {
@@ -1117,8 +1200,7 @@ function spawnCreatures() {
     group.position.set(wx, 0, wz);
     levelGroup.add(group);
     rats.push({
-      group, tail,
-      x: wx, z: wz,
+      group, tail, x: wx, z: wz,
       dir: Math.random() * Math.PI * 2,
       speed: 2.1 + Math.random() * 1.1,
       turnTimer: 1 + Math.random() * 2,
@@ -1132,14 +1214,11 @@ function spawnCreatures() {
     const { group, legs } = createSpiderMesh();
     const wx = cell.x * CELL_SIZE;
     const wz = cell.z * CELL_SIZE;
-    // Some spiders drop from ceiling on a silk thread, others skitter on the floor
     const isCeiling = Math.random() < 0.45;
     group.position.set(wx, isCeiling ? WALL_HEIGHT - 0.8 : 0, wz);
     levelGroup.add(group);
     spiders.push({
-      group, legs,
-      homeX: wx, homeZ: wz,
-      isCeiling,
+      group, legs, homeX: wx, homeZ: wz, isCeiling,
       baseY: isCeiling ? WALL_HEIGHT - 0.9 - Math.random() * 0.7 : 0,
       phase: Math.random() * Math.PI * 2,
       soundCooldown: 3 + Math.random() * 6
@@ -1155,12 +1234,8 @@ function spawnCreatures() {
     group.position.set(wx, WALL_HEIGHT - 0.4, wz);
     levelGroup.add(group);
     bats.push({
-      group, leftPivot, rightPivot,
-      homeX: wx, homeZ: wz,
-      state: 'roosting', // roosting -> swooping -> cooldown
-      vel: new THREE.Vector3(),
-      timer: 0,
-      flapPhase: Math.random() * 10
+      group, leftPivot, rightPivot, homeX: wx, homeZ: wz,
+      state: 'roosting', vel: new THREE.Vector3(), timer: 0, flapPhase: Math.random() * 10
     });
   }
 }
@@ -1283,27 +1358,29 @@ function buildTorch(wx, wz, nx, nz) {
 }
 
 // -----------------------------------------------------------------------------
-// BUILD 3D LEVEL
+// BUILD 3D LEVEL (Brighter lighting for creature & cobweb visibility)
 // -----------------------------------------------------------------------------
 function initThree() {
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x060504);
-  scene.fog = new THREE.FogExp2(0x070504, 0.072);
+  scene.background = new THREE.Color(0x0c0a09);
+  scene.fog = new THREE.FogExp2(0x0c0908, 0.056);
 
   camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 80);
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
 
-  scene.add(new THREE.HemisphereLight(0x50443a, 0x161210, 0.42));
+  // Brighter ambient bounce so bats, rats, spiders, and cobwebs are clearly visible
+  scene.add(new THREE.HemisphereLight(0x887668, 0x352c26, 0.85));
 
-  const playerGlow = new THREE.PointLight(0xffcf96, 1.35, 11, 1.8);
+  // Stronger player lantern glow
+  const playerGlow = new THREE.PointLight(0xffdfb0, 2.35, 16, 1.5);
   camera.add(playerGlow);
   scene.add(camera);
 
   torchLightPool = [];
   for (let i = 0; i < 6; i++) {
-    const l = new THREE.PointLight(0xff8c2b, 0, 15, 1.5);
+    const l = new THREE.PointLight(0xff9940, 0, 18, 1.35);
     scene.add(l);
     torchLightPool.push(l);
   }
@@ -1337,7 +1414,7 @@ function createPuddleMesh(wx, wz) {
 
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.08, 0.11, 20),
-    new THREE.MeshBasicMaterial({ color: 0x99d0e0, transparent: true, opacity: 0.25, side: THREE.DoubleSide })
+    new THREE.MeshBasicMaterial({ color: 0x99d0e0, transparent: true, opacity: 0.28, side: THREE.DoubleSide })
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(wx + (Math.random() - 0.5) * 0.35, 0.028, wz + (Math.random() - 0.5) * 0.35);
@@ -1381,22 +1458,35 @@ function buildLevelScene() {
         levelGroup.add(ce);
 
         const isSpawn = x === 1 && z === 1;
+        const isExit = x === exitCell.x && z === exitCell.z;
         const isCenter = Math.abs(x - centerCell.x) <= 1 && Math.abs(z - centerCell.z) <= 1;
-        if (!isSpawn && !isCenter && Math.random() < 0.17) {
+
+        if (!isSpawn && !isExit && !isCenter && Math.random() < 0.17) {
           puddleGrid[z][x] = true;
           levelGroup.add(createPuddleMesh(wx, wz));
         }
 
+        // Cobwebs tucked into wall/ceiling corners
+        if (!isCenter && Math.random() < 0.42) {
+          const corners = [
+            { cx: 1, cz: 1 }, { cx: -1, cz: 1 }, { cx: 1, cz: -1 }, { cx: -1, cz: -1 }
+          ];
+          const cPick = corners[Math.floor(Math.random() * corners.length)];
+          if ((maze[z] && maze[z][x + cPick.cx] === 1) || (maze[z + cPick.cz] && maze[z + cPick.cz][x] === 1)) {
+            levelGroup.add(buildCobweb(wx, wz, cPick.cx, cPick.cz));
+          }
+        }
+
         const distFromCenter = Math.hypot(x - centerCell.x, z - centerCell.z);
-        if (!isCenter && distFromCenter > 1.8 && ((x + z) % 3 === 0 || isSpawn)) {
+        if (!isCenter && distFromCenter > 1.8 && ((x + z) % 3 === 0 || isSpawn || isExit)) {
           const neighbors = [
             { dx: 1, dz: 0, nx: -1, nz: 0 },
             { dx: -1, dz: 0, nx: 1, nz: 0 },
             { dx: 0, dz: 1, nx: 0, nz: -1 },
             { dx: 0, dz: -1, nx: 0, nz: 1 }
-          ].filter(n => maze[z + n.dz] && maze[z + n.dz][x + n.dx] === 1 && !(x === 1 && z === 1 && n.dz === -1));
+          ].filter(n => maze[z + n.dz] && maze[z + n.dz][x + n.dx] === 1 && !(isExit && n.dz === 1));
 
-          if (neighbors.length > 0 && (isSpawn || Math.random() < 0.58)) {
+          if (neighbors.length > 0 && (isSpawn || isExit || Math.random() < 0.6)) {
             const pick = neighbors[Math.floor(Math.random() * neighbors.length)];
             levelGroup.add(buildTorch((x + pick.dx) * CELL_SIZE, (z + pick.dz) * CELL_SIZE, pick.nx, pick.nz));
           }
@@ -1405,8 +1495,8 @@ function buildLevelScene() {
     }
   }
 
-  // Add the heavy oak-and-iron door at the start point
-  levelGroup.add(buildStartDoor());
+  // Exit door at the far end of the maze
+  levelGroup.add(buildExitDoor());
 
   // Jewel pedestal & glowing rotating jewel at the center
   const jInfo = JEWELS[(level - 1) % JEWELS.length];
@@ -1435,7 +1525,7 @@ function buildLevelScene() {
   jewelMesh.position.set(jx, 1.82, jz);
   levelGroup.add(jewelMesh);
 
-  jewelLight = new THREE.PointLight(jInfo.color, 5.5, 19, 1.3);
+  jewelLight = new THREE.PointLight(jInfo.color, 6.2, 20, 1.25);
   jewelLight.position.set(jx, 2.0, jz);
   levelGroup.add(jewelLight);
 
@@ -1443,7 +1533,7 @@ function buildLevelScene() {
 
   scene.add(levelGroup);
 
-  camera.position.set(1 * CELL_SIZE, PLAYER_HEIGHT, 1 * CELL_SIZE + 0.55);
+  camera.position.set(1 * CELL_SIZE, PLAYER_HEIGHT, 1 * CELL_SIZE);
   playerPitch = 0;
   playerYaw = maze[1][2] === 0 ? -Math.PI / 2 : Math.PI;
   updateCameraRotation();
@@ -1498,17 +1588,19 @@ function drawMinimap() {
     for (let x = 0; x < mazeSize; x++) {
       if (!revealed[z][x]) continue;
       if (maze[z][x] === 1) {
-        mCtx.fillStyle = '#4e4237';
+        mCtx.fillStyle = '#5c4e41';
       } else {
-        mCtx.fillStyle = puddleGrid[z][x] ? '#1f3640' : '#1b1612';
+        mCtx.fillStyle = puddleGrid[z][x] ? '#223e4a' : '#201a15';
       }
       mCtx.fillRect(x * cellPx, z * cellPx, Math.ceil(cellPx), Math.ceil(cellPx));
     }
   }
 
-  // Start Door marker on minimap (always visible once started, bright green when unlocked)
-  mCtx.fillStyle = hasJewel ? '#44ff99' : '#d6a456';
-  mCtx.fillRect(1 * cellPx + cellPx * 0.15, 0.55 * cellPx, Math.max(4, cellPx * 0.7), Math.max(3, cellPx * 0.4));
+  // Exit Door marker on minimap (visible once jewel is claimed or discovered)
+  if (hasJewel || revealed[exitCell.z][exitCell.x]) {
+    mCtx.fillStyle = hasJewel ? '#44ff99' : '#d6a456';
+    mCtx.fillRect(exitCell.x * cellPx + cellPx * 0.15, (exitCell.z + 0.55) * cellPx, Math.max(4, cellPx * 0.7), Math.max(3, cellPx * 0.4));
+  }
 
   // Jewel marker if revealed & not yet collected
   const jInfo = JEWELS[(level - 1) % JEWELS.length];
@@ -1562,6 +1654,7 @@ function resetJoystick() {
 }
 
 joyZone.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
   e.stopPropagation();
   ensureAudio();
   joy.active = true;
@@ -1574,12 +1667,14 @@ joyZone.addEventListener('pointerdown', (e) => {
 });
 joyZone.addEventListener('pointermove', (e) => {
   if (!joy.active || e.pointerId !== joy.id) return;
+  e.preventDefault();
   updateJoystickKnob(e.clientX - joy.originX, e.clientY - joy.originY);
 });
 joyZone.addEventListener('pointerup', (e) => { if (e.pointerId === joy.id) resetJoystick(); });
 joyZone.addEventListener('pointercancel', (e) => { if (e.pointerId === joy.id) resetJoystick(); });
 
 canvas.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
   ensureAudio();
   if (!isPlaying || levelWon || lookTouch.active) return;
   lookTouch.active = true;
@@ -1632,7 +1727,6 @@ function updateCreatures(dt, t) {
   const px = camera.position.x;
   const pz = camera.position.z;
 
-  // Rats scurrying along corridors
   for (const r of rats) {
     r.turnTimer -= dt;
     r.soundCooldown -= dt;
@@ -1660,7 +1754,6 @@ function updateCreatures(dt, t) {
     }
   }
 
-  // Spiders skittering or bobbing from ceiling
   for (const s of spiders) {
     s.soundCooldown -= dt;
     if (s.isCeiling) {
@@ -1684,7 +1777,6 @@ function updateCreatures(dt, t) {
     }
   }
 
-  // Bats suddenly swooping toward the player when close
   for (const b of bats) {
     b.flapPhase += dt * (b.state === 'swooping' ? 24 : 5);
     const flap = Math.sin(b.flapPhase) * 0.72;
@@ -1760,12 +1852,12 @@ function animate(now) {
     jewelMesh.rotation.y += dt * 1.15;
     jewelMesh.position.y = 1.82 + Math.sin(t * 2.4) * 0.14;
     if (jewelRing) jewelRing.rotation.z -= dt * 0.7;
-    if (jewelLight) jewelLight.intensity = 5.0 + Math.sin(t * 3.2) * 1.1;
+    if (jewelLight) jewelLight.intensity = 5.6 + Math.sin(t * 3.2) * 1.1;
   }
 
   if (hasJewel && doorSealRing && doorGlowLight) {
     doorSealRing.rotation.z += dt * 1.6;
-    doorGlowLight.intensity = 3.2 + Math.sin(t * 4.0) * 0.8;
+    doorGlowLight.intensity = 3.8 + Math.sin(t * 4.0) * 0.8;
   }
 
   if (torchEntries.length > 0 && torchLightPool.length > 0) {
@@ -1774,11 +1866,11 @@ function animate(now) {
       .sort((a, b) => a.dSq - b.dSq);
     for (let i = 0; i < torchLightPool.length; i++) {
       const light = torchLightPool[i];
-      if (i < sorted.length && sorted[i].dSq < 580) {
+      if (i < sorted.length && sorted[i].dSq < 680) {
         const te = sorted[i].entry;
         light.position.copy(te.worldTip);
         const flicker = Math.sin(t * 14.0 + te.seed) * 0.5 + Math.cos(t * 23.0 + te.seed * 1.7) * 0.35;
-        light.intensity = 5.6 + flicker * 1.65;
+        light.intensity = 6.8 + flicker * 1.7;
         te.emberCore.scale.setScalar(0.95 + flicker * 0.12);
       } else {
         light.intensity = 0;
@@ -1847,13 +1939,13 @@ function animate(now) {
           doorSealRing.material.opacity = 0.92;
         }
         if (doorGlowLight) doorGlowLight.color.setHex(0x44ff99);
-        jewelNameEl.textContent = `Escape!`;
-        showBanner('Jewel claimed! Return to the start door!', 4.5);
+        jewelNameEl.textContent = `Exit Door!`;
+        showBanner('Jewel claimed! Reach the exit door at the far end!', 4.5);
         drawMinimap();
       }
     } else {
       const distDoor = Math.hypot(camera.position.x - doorPos.x, camera.position.z - doorPos.z);
-      distLabelEl.textContent = `Door: ${Math.max(0, Math.round(distDoor))} m`;
+      distLabelEl.textContent = `Exit: ${Math.max(0, Math.round(distDoor))} m`;
 
       if (distDoor < 1.85) {
         levelWon = true;
