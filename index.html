@@ -899,7 +899,7 @@ function generateMaze(lvl) {
   for (let z = 2; z < mazeSize - 2; z++) {
     for (let x = 2; x < mazeSize - 2; x++) {
       if (maze[z][x] !== 0) continue;
-      if ((x === 1 && z === 1) || (x === exitCell.x && z === exitCell.z)) continue;
+      if ((x === 1 && z === 1) || (x === exitCell.x && z === exitCell.z) || (Math.abs(x - exitCell.x) <= 1 && Math.abs(z - exitCell.z) <= 1)) continue;
       if (Math.hypot(x - centerCell.x, z - centerCell.z) <= 1.6) continue;
 
       const openNeighbors = [
@@ -1421,7 +1421,7 @@ function buildLevelScene() {
 // -----------------------------------------------------------------------------
 // COLLISION, ELEVATION & MINIMAP
 // -----------------------------------------------------------------------------
-function getGroundHeightAt(wx, wz) {
+function getGroundHeightAt(wx, wz, preferUpper = false) {
   const gx = Math.round(wx / CELL_SIZE);
   const gz = Math.round(wz / CELL_SIZE);
   if (gx < 0 || gz < 0 || gx >= mazeSize || gz >= mazeSize) return 0;
@@ -1437,6 +1437,10 @@ function getGroundHeightAt(wx, wz) {
     if (ramp.dir === 'W') t = 0.5 - localX;
     return Math.max(0, Math.min(1, t)) * TIER_HEIGHT;
   }
+  // Bridge cells are open underneath on the lower vault (y = 0) unless the player is on the upper tier
+  if (bridgeGrid[gz][gx]) {
+    return preferUpper ? TIER_HEIGHT : 0;
+  }
   return tierGrid[gz][gx] * TIER_HEIGHT;
 }
 
@@ -1445,18 +1449,27 @@ function isWallAt(wx, wz, radius = PLAYER_RADIUS, fromY = null) {
     [wx - radius, wz - radius], [wx + radius, wz - radius],
     [wx - radius, wz + radius], [wx + radius, wz + radius]
   ];
+  const onUpper = fromY !== null && fromY >= TIER_HEIGHT * 0.5;
+
   for (const [cx, cz] of checks) {
     const gx = Math.round(cx / CELL_SIZE), gz = Math.round(cz / CELL_SIZE);
     if (gx < 0 || gz < 0 || gx >= mazeSize || gz >= mazeSize || maze[gz][gx] === 1) return true;
-    // Only block moving UP onto an upper tier/bridge without a ramp;
-    // always allow walking underneath a bridge on the lower vault (fromY < TIER_HEIGHT * 0.5).
+
     if (fromY !== null) {
-      const targetY = getGroundHeightAt(cx, cz);
-      const isUpperCell = tierGrid[gz][gx] === 1 && !rampGrid[gz][gx];
-      if (fromY < TIER_HEIGHT * 0.5 && isUpperCell && targetY > fromY + 1.35) {
-        return true;
+      const hasRamp = !!rampGrid[gz][gx];
+      const isBridge = !!bridgeGrid[gz][gx];
+      const isBalcony = !!balconyGrid[gz][gx];
+
+      // Lower vault players can always walk under bridges, and can enter ramps
+      if (!onUpper) {
+        if (isBalcony) return true; // balcony deck blocks walking through from below
+        // Bridge is open underneath at y = 0
+        continue;
       }
-      if (fromY >= TIER_HEIGHT * 0.5 && !isUpperCell && !rampGrid[gz][gx] && fromY - targetY > 1.35) {
+
+      // Upper tier players can stay on bridges, balconies, or ramps;
+      // block stepping off an upper tier into a non-ramp lower cell
+      if (onUpper && !isBridge && !isBalcony && !hasRamp) {
         return true;
       }
     }
@@ -1703,12 +1716,13 @@ function animate(now) {
       }
     }
 
-    const targetGround = getGroundHeightAt(camera.position.x, camera.position.z);
+    const gx = Math.round(camera.position.x / CELL_SIZE), gz = Math.round(camera.position.z / CELL_SIZE);
+    const preferUpper = playerFloorY >= TIER_HEIGHT * 0.55;
+    const targetGround = getGroundHeightAt(camera.position.x, camera.position.z, preferUpper);
     playerFloorY += (targetGround - playerFloorY) * Math.min(1, dt * 14);
     const bob = Math.abs(moveInput) > 0.06 ? Math.sin(headBobPhase) * 0.055 : 0;
     camera.position.y = playerFloorY + PLAYER_EYE_OFFSET + bob;
 
-    const gx = Math.round(camera.position.x / CELL_SIZE), gz = Math.round(camera.position.z / CELL_SIZE);
     const newTier = playerFloorY > TIER_HEIGHT * 0.55 ? 1 : 0;
     if (newTier !== currentTier) {
       currentTier = newTier;
