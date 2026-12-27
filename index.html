@@ -995,14 +995,19 @@ function buildExitDoor() {
 
 function buildSteppedRamp(wx, wz, dir) {
   const g = new THREE.Group();
-  const steps = 8;
+  const steps = 10;
   const stepH = TIER_HEIGHT / steps;
   const stepD = CELL_SIZE / steps;
-  const width = CELL_SIZE * 0.84;
+  const width = CELL_SIZE * 0.86;
+  const isEW = (dir === 'E' || dir === 'W');
 
   for (let i = 0; i < steps; i++) {
     const h = (i + 1) * stepH;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, h, stepD + 0.04), stepMaterial);
+    // Correct orientation so E/W stairs have wide treads along Z and step forward along X
+    const geo = isEW
+      ? new THREE.BoxGeometry(stepD + 0.03, h, width)
+      : new THREE.BoxGeometry(width, h, stepD + 0.03);
+    const mesh = new THREE.Mesh(geo, stepMaterial);
     const offset = -CELL_SIZE * 0.5 + (i + 0.5) * stepD;
     if (dir === 'N') mesh.position.set(0, h * 0.5, -offset);
     if (dir === 'S') mesh.position.set(0, h * 0.5, offset);
@@ -1413,7 +1418,7 @@ function getGroundHeightAt(wx, wz) {
   return tierGrid[gz][gx] * TIER_HEIGHT;
 }
 
-function isWallAt(wx, wz, radius = PLAYER_RADIUS) {
+function isWallAt(wx, wz, radius = PLAYER_RADIUS, fromY = null) {
   const checks = [
     [wx - radius, wz - radius], [wx + radius, wz - radius],
     [wx - radius, wz + radius], [wx + radius, wz + radius]
@@ -1421,6 +1426,11 @@ function isWallAt(wx, wz, radius = PLAYER_RADIUS) {
   for (const [cx, cz] of checks) {
     const gx = Math.round(cx / CELL_SIZE), gz = Math.round(cz / CELL_SIZE);
     if (gx < 0 || gz < 0 || gx >= mazeSize || gz >= mazeSize || maze[gz][gx] === 1) return true;
+    // Block abrupt vertical jumps onto/off upper tiers unless walking on a ramp
+    if (fromY !== null) {
+      const targetY = getGroundHeightAt(cx, cz);
+      if (Math.abs(targetY - fromY) > 1.35) return true;
+    }
   }
   return false;
 }
@@ -1646,8 +1656,8 @@ function animate(now) {
       const speed = BASE_MOVE_SPEED * moveInput;
       const nextX = camera.position.x + forwardX * speed * dt, nextZ = camera.position.z + forwardZ * speed * dt;
       let moved = false;
-      if (!isWallAt(nextX, camera.position.z)) { camera.position.x = nextX; moved = true; }
-      if (!isWallAt(camera.position.x, nextZ)) { camera.position.z = nextZ; moved = true; }
+      if (!isWallAt(nextX, camera.position.z, PLAYER_RADIUS, playerFloorY)) { camera.position.x = nextX; moved = true; }
+      if (!isWallAt(camera.position.x, nextZ, PLAYER_RADIUS, playerFloorY)) { camera.position.z = nextZ; moved = true; }
 
       if (moved) {
         headBobPhase += dt * 10.5 * Math.abs(moveInput);
@@ -1665,7 +1675,7 @@ function animate(now) {
     }
 
     const targetGround = getGroundHeightAt(camera.position.x, camera.position.z);
-    playerFloorY += (targetGround - playerFloorY) * Math.min(1, dt * 10);
+    playerFloorY += (targetGround - playerFloorY) * Math.min(1, dt * 14);
     const bob = Math.abs(moveInput) > 0.06 ? Math.sin(headBobPhase) * 0.055 : 0;
     camera.position.y = playerFloorY + PLAYER_EYE_OFFSET + bob;
 
