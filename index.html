@@ -58,7 +58,7 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    min-width: 108px;
+    min-width: 118px;
   }
   #level-title {
     font-size: 13px;
@@ -84,6 +84,28 @@
   #dist-label {
     font-size: 11px;
     color: #b7a58d;
+  }
+  #objective-banner {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 12px) + 162px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(20, 14, 9, 0.85);
+    border: 1px solid rgba(244, 203, 126, 0.55);
+    color: #ffe2a0;
+    padding: 7px 16px;
+    border-radius: 999px;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    z-index: 15;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.35s ease;
+    white-space: nowrap;
+  }
+  #objective-banner.show {
+    opacity: 1;
   }
 
   /* Minimap at Top Center */
@@ -224,7 +246,7 @@
     text-shadow: 0 0 24px rgba(246, 175, 70, 0.45);
   }
   .overlay p {
-    max-width: 420px;
+    max-width: 430px;
     line-height: 1.55;
     color: #dfd1bc;
     font-size: 15px;
@@ -269,7 +291,7 @@
   <div id="level-info" class="hud-card">
     <div id="level-title">Level 1</div>
     <div id="jewel-label"><span id="jewel-dot"></span><span id="jewel-name">Ruby</span></div>
-    <div id="dist-label">Centre: -- m</div>
+    <div id="dist-label">Jewel: -- m</div>
   </div>
 
   <div id="minimap-wrap" class="hud-card">
@@ -280,6 +302,8 @@
     <button id="mute-btn" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
   </div>
 </div>
+
+<div id="objective-banner"></div>
 
 <!-- Virtual Joystick -->
 <div id="joystick-zone">
@@ -293,15 +317,15 @@
 <!-- Start Overlay -->
 <div id="start-overlay" class="overlay">
   <h1>Catacomb Jewel</h1>
-  <p>Descend into the stone labyrinth lit by flickering torches. Watch the map reveal itself at the top as you explore mossy corridors and rain-fed puddles to claim the jewel at the heart of the maze.</p>
+  <p>Descend through the iron-bound door into a torchlit labyrinth of mossy stone. Watch out for scurrying rats, lurking spiders, and swooping bats as you claim the jewel at the centre—then escape back through the start door!</p>
   <button id="start-btn" class="btn-primary">Enter the Maze</button>
 </div>
 
 <!-- Level Complete Overlay -->
 <div id="win-overlay" class="overlay hidden">
-  <div class="level-badge"><span id="win-dot" style="width:10px;height:10px;border-radius:50%;display:inline-block;"></span><span id="win-badge-text">Jewel Claimed</span></div>
+  <div class="level-badge"><span id="win-dot" style="width:10px;height:10px;border-radius:50%;display:inline-block;"></span><span id="win-badge-text">Escaped!</span></div>
   <h1 id="win-title">Level Complete</h1>
-  <p id="win-desc">The deeper catacomb opens before you—larger, darker, and far harder to navigate.</p>
+  <p id="win-desc">You escaped through the door with the jewel. The deeper catacomb awaits.</p>
   <button id="next-btn" class="btn-primary">Next Level</button>
 </div>
 
@@ -348,11 +372,13 @@ let centerCell = { x: 7, z: 7 };
 let playerYaw = 0;
 let playerPitch = 0;
 let isPlaying = false;
+let hasJewel = false;
 let levelWon = false;
 let muted = false;
 let audioCtx = null;
 let stepTimer = 0;
 let headBobPhase = 0;
+let bannerTimer = 0;
 
 // Three.js references
 let scene, camera, renderer;
@@ -365,6 +391,14 @@ let puddles = [];
 let jewelMesh = null;
 let jewelLight = null;
 let jewelRing = null;
+let doorPos = new THREE.Vector3();
+let doorGlowLight = null;
+let doorSealRing = null;
+
+// Creatures
+let rats = [];
+let spiders = [];
+let bats = [];
 
 // Texture cache
 let wallMaterials = [];
@@ -385,6 +419,7 @@ const levelTitleEl = document.getElementById('level-title');
 const jewelDotEl = document.getElementById('jewel-dot');
 const jewelNameEl = document.getElementById('jewel-name');
 const distLabelEl = document.getElementById('dist-label');
+const objectiveBannerEl = document.getElementById('objective-banner');
 const startOverlay = document.getElementById('start-overlay');
 const winOverlay = document.getElementById('win-overlay');
 const startBtn = document.getElementById('start-btn');
@@ -392,6 +427,12 @@ const nextBtn = document.getElementById('next-btn');
 const muteBtn = document.getElementById('mute-btn');
 const joyZone = document.getElementById('joystick-zone');
 const joyKnob = document.getElementById('joystick-knob');
+
+function showBanner(text, duration = 3.2) {
+  objectiveBannerEl.textContent = text;
+  objectiveBannerEl.classList.add('show');
+  bannerTimer = duration;
+}
 
 // -----------------------------------------------------------------------------
 // PROCEDURAL AUDIO (Web Audio API - Safe for Safari)
@@ -412,7 +453,6 @@ function playStepSound(inWater = false) {
   const osc = audioCtx.createOscillator();
   const gain = audioCtx.createGain();
   if (inWater) {
-    // Splashy filtered noise + soft low thump
     const bufferSize = Math.floor(audioCtx.sampleRate * 0.14);
     const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -467,6 +507,108 @@ function playJewelSound() {
     osc.start(now + idx * 0.09);
     osc.stop(now + idx * 0.09 + 0.8);
   });
+}
+
+function playDoorUnlockSound() {
+  if (muted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  // Heavy stone/iron creak
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(92, now);
+  osc.frequency.exponentialRampToValueAtTime(48, now + 0.55);
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(260, now);
+  gain.gain.setValueAtTime(0.09, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+  osc.connect(filter).connect(gain).connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + 0.62);
+}
+
+// Creature Sounds
+function playRatSqueak(vol = 0.06) {
+  if (muted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  const squeaks = Math.random() < 0.5 ? 2 : 1;
+  for (let s = 0; s < squeaks; s++) {
+    const start = now + s * 0.085;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    const baseF = 2400 + Math.random() * 900;
+    osc.frequency.setValueAtTime(baseF, start);
+    osc.frequency.exponentialRampToValueAtTime(baseF * 1.45, start + 0.03);
+    osc.frequency.exponentialRampToValueAtTime(baseF * 0.8, start + 0.07);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(vol, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.075);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(start);
+    osc.stop(start + 0.08);
+  }
+}
+
+function playBatScreech() {
+  if (muted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  // Wing flutter bursts
+  for (let f = 0; f < 4; f++) {
+    const t = now + f * 0.075;
+    const len = Math.floor(audioCtx.sampleRate * 0.055);
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      d[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+    }
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    const filt = audioCtx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(420, t);
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.14, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    src.connect(filt).connect(g).connect(audioCtx.destination);
+    src.start(t);
+  }
+  // High-pitched screech
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(3200, now);
+  osc.frequency.exponentialRampToValueAtTime(1600, now + 0.24);
+  const hp = audioCtx.createBiquadFilter();
+  hp.type = 'bandpass';
+  hp.frequency.setValueAtTime(2800, now);
+  hp.Q.setValueAtTime(3.0, now);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.075, now + 0.03);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+  osc.connect(hp).connect(gain).connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + 0.3);
+}
+
+function playSpiderChitter(vol = 0.055) {
+  if (muted || !audioCtx) return;
+  const now = audioCtx.currentTime;
+  const clicks = 4 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < clicks; i++) {
+    const t = now + i * 0.042;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(900 + Math.random() * 700, t);
+    osc.frequency.exponentialRampToValueAtTime(280, t + 0.02);
+    gain.gain.setValueAtTime(vol, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.025);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.028);
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -559,18 +701,11 @@ function createWallVariant(variantIndex) {
   bumpCanvas.height = size;
   const bCtx = bumpCanvas.getContext('2d');
 
-  // Deep recessed mortar base
   ctx.fillStyle = '#181412';
   ctx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#1e1e1e';
   bCtx.fillRect(0, 0, size, size);
 
-  // Subtle style per variant:
-  // 0: Classic weathered ashlar with light moss
-  // 1: Heavy mossy damp sandstone
-  // 2: Dark fractured slate & narrow courses
-  // 3: Irregular cobbled masonry with lichen
-  // 4: Ancient warm limestone blocks with vertical water stains
   const palettes = [
     { base: [104, 96, 86],   spread: 26, rows: 7,  moss: 0.45, stain: 0.25 },
     { base: [84, 86, 74],    spread: 28, rows: 6,  moss: 0.95, stain: 0.48 },
@@ -597,20 +732,17 @@ function createWallVariant(variantIndex) {
       const pw = w - 6;
       const ph = h;
 
-      // Stone face gradient (beveled shading)
       const grad = ctx.createLinearGradient(px, py, px, py + ph);
       grad.addColorStop(0, `rgb(${cr + 16}, ${cg + 14}, ${cb + 12})`);
       grad.addColorStop(0.5, `rgb(${cr}, ${cg}, ${cb})`);
       grad.addColorStop(1, `rgb(${cr - 20}, ${cg - 18}, ${cb - 16})`);
       ctx.fillStyle = grad;
 
-      // Slightly rounded/chiseled corners
       ctx.beginPath();
       const rad = 5 + rng() * 5;
       ctx.roundRect(px, py, pw, ph, rad);
       ctx.fill();
 
-      // Bump map block height
       const bVal = 155 + Math.floor(rng() * 75);
       const bGrad = bCtx.createLinearGradient(px, py, px, py + ph);
       bGrad.addColorStop(0, `rgb(${bVal + 18}, ${bVal + 18}, ${bVal + 18})`);
@@ -621,9 +753,7 @@ function createWallVariant(variantIndex) {
       bCtx.roundRect(px, py, pw, ph, rad);
       bCtx.fill();
 
-      // Pitted stone grain & mineral flecks
-      const flecks = 28;
-      for (let f = 0; f < flecks; f++) {
+      for (let f = 0; f < 28; f++) {
         const fx = px + rng() * pw;
         const fy = py + rng() * ph;
         const fs = 1 + rng() * 4;
@@ -634,12 +764,9 @@ function createWallVariant(variantIndex) {
         bCtx.fillRect(fx, fy, fs, fs);
       }
 
-      // Occasional stone cracks
       if (rng() < 0.38) {
         drawStoneCrack(ctx, px + rng() * pw, py + rng() * ph, 22 + rng() * 34, rng, bCtx);
       }
-
-      // Moss growing in mortar joints
       if (rng() < pal.moss * 0.55) {
         drawMossCluster(ctx, px + rng() * pw, py + ph, 14 + rng() * 18, rng, pal.moss);
       }
@@ -651,17 +778,10 @@ function createWallVariant(variantIndex) {
     }
   }
 
-  // Creeping moss rising from the damp bottom edge
-  const bottomMossBands = Math.floor(14 * pal.moss);
-  for (let i = 0; i < bottomMossBands; i++) {
-    const mx = rng() * size;
-    const my = size - rng() * (size * 0.28);
-    drawMossCluster(ctx, mx, my, 20 + rng() * 32, rng, 0.85);
+  for (let i = 0; i < Math.floor(14 * pal.moss); i++) {
+    drawMossCluster(ctx, rng() * size, size - rng() * (size * 0.28), 20 + rng() * 32, rng, 0.85);
   }
-
-  // Dark damp vertical water streaks
-  const streaks = Math.floor(8 * pal.stain);
-  for (let i = 0; i < streaks; i++) {
+  for (let i = 0; i < Math.floor(8 * pal.stain); i++) {
     const sx = rng() * size;
     const sw = 12 + rng() * 28;
     const sg = ctx.createLinearGradient(sx, 0, sx, size * 0.78);
@@ -691,11 +811,8 @@ function createWallVariant(variantIndex) {
 
 function buildSharedMaterials() {
   wallMaterials = [];
-  for (let i = 0; i < 5; i++) {
-    wallMaterials.push(createWallVariant(i));
-  }
+  for (let i = 0; i < 5; i++) wallMaterials.push(createWallVariant(i));
 
-  // Damp cobbled stone floor
   const floorTex = makeCanvasTex(512, (ctx, size) => {
     const rng = seededRand(8881);
     ctx.fillStyle = '#1d1916';
@@ -712,9 +829,7 @@ function buildSharedMaterials() {
         ctx.beginPath();
         ctx.roundRect(px, py, ps, ps, 7);
         ctx.fill();
-        if (rng() < 0.25) {
-          drawMossCluster(ctx, px + rng() * ps, py + rng() * ps, 10, rng, 0.55);
-        }
+        if (rng() < 0.25) drawMossCluster(ctx, px + rng() * ps, py + rng() * ps, 10, rng, 0.55);
         for (let k = 0; k < 14; k++) {
           ctx.fillStyle = rng() > 0.5 ? 'rgba(0,0,0,0.18)' : 'rgba(255,240,210,0.06)';
           ctx.fillRect(px + rng() * ps, py + rng() * ps, 3, 3);
@@ -723,13 +838,8 @@ function buildSharedMaterials() {
     }
   }, [1, 1], true);
 
-  floorMaterial = new THREE.MeshStandardMaterial({
-    map: floorTex,
-    roughness: 0.88,
-    metalness: 0.08
-  });
+  floorMaterial = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.88, metalness: 0.08 });
 
-  // Dark rough ceiling stone
   const ceilTex = makeCanvasTex(256, (ctx, size) => {
     const rng = seededRand(4412);
     ctx.fillStyle = '#141110';
@@ -741,27 +851,16 @@ function buildSharedMaterials() {
     }
   }, [1, 1], true);
 
-  ceilingMaterial = new THREE.MeshStandardMaterial({
-    map: ceilTex,
-    roughness: 0.98,
-    metalness: 0.02
-  });
-
-  // Puddle water material
+  ceilingMaterial = new THREE.MeshStandardMaterial({ map: ceilTex, roughness: 0.98, metalness: 0.02 });
   puddleMaterial = new THREE.MeshStandardMaterial({
-    color: 0x1a282e,
-    roughness: 0.07,
-    metalness: 0.88,
-    transparent: true,
-    opacity: 0.72
+    color: 0x1a282e, roughness: 0.07, metalness: 0.88, transparent: true, opacity: 0.72
   });
 }
 
 // -----------------------------------------------------------------------------
-// HARDER MAZE GENERATION (Braided Recursive Backtracker + Dead Ends)
+// HARDER MAZE GENERATION
 // -----------------------------------------------------------------------------
 function generateMaze(lvl) {
-  // Aggressive difficulty scaling: 15, 19, 23, 27, 31... (always odd)
   mazeSize = Math.min(35, 11 + lvl * 4);
   if (mazeSize % 2 === 0) mazeSize++;
   centerCell = { x: Math.floor(mazeSize / 2), z: Math.floor(mazeSize / 2) };
@@ -770,19 +869,14 @@ function generateMaze(lvl) {
   revealed = Array.from({ length: mazeSize }, () => Array(mazeSize).fill(false));
   puddleGrid = Array.from({ length: mazeSize }, () => Array(mazeSize).fill(false));
 
-  // Recursive backtracker starting from (1, 1)
   const stack = [{ x: 1, z: 1 }];
   maze[1][1] = 0;
   const dirs = [
-    { dx: 0, dz: -2 },
-    { dx: 2, dz: 0 },
-    { dx: 0, dz: 2 },
-    { dx: -2, dz: 0 }
+    { dx: 0, dz: -2 }, { dx: 2, dz: 0 }, { dx: 0, dz: 2 }, { dx: -2, dz: 0 }
   ];
 
   while (stack.length > 0) {
     const cur = stack[stack.length - 1];
-    // Shuffle directions for winding passages
     const candidates = dirs
       .map(d => ({ nx: cur.x + d.dx, nz: cur.z + d.dz, mx: cur.x + d.dx / 2, mz: cur.z + d.dz / 2, r: Math.random() }))
       .filter(n => n.nx > 0 && n.nx < mazeSize - 1 && n.nz > 0 && n.nz < mazeSize - 1 && maze[n.nz][n.nx] === 1)
@@ -798,18 +892,14 @@ function generateMaze(lvl) {
     }
   }
 
-  // Open a small 3x3 chamber at the centre for the jewel pedestal
   for (let dz = -1; dz <= 1; dz++) {
     for (let dx = -1; dx <= 1; dx++) {
       const cx = centerCell.x + dx;
       const cz = centerCell.z + dz;
-      if (cx > 0 && cx < mazeSize - 1 && cz > 0 && cz < mazeSize - 1) {
-        maze[cz][cx] = 0;
-      }
+      if (cx > 0 && cx < mazeSize - 1 && cz > 0 && cz < mazeSize - 1) maze[cz][cx] = 0;
     }
   }
 
-  // Add subtle loops so players can get turned around instead of just hugging one wall
   const extraLoops = Math.floor(mazeSize * (0.45 + lvl * 0.1));
   for (let i = 0; i < extraLoops; i++) {
     const rx = 2 + Math.floor(Math.random() * (mazeSize - 4));
@@ -817,10 +907,261 @@ function generateMaze(lvl) {
     if (maze[rz][rx] === 1) {
       const hOpen = maze[rz][rx - 1] === 0 && maze[rz][rx + 1] === 0;
       const vOpen = maze[rz - 1][rx] === 0 && maze[rz + 1][rx] === 0;
-      if (hOpen || vOpen) {
-        maze[rz][rx] = 0;
+      if (hOpen || vOpen) maze[rz][rx] = 0;
+    }
+  }
+}
+
+// -----------------------------------------------------------------------------
+// EXIT / START DOOR IN THE WALL
+// -----------------------------------------------------------------------------
+function buildStartDoor() {
+  const group = new THREE.Group();
+  // Place embedded in the north wall (z = 0) facing into cell (1, 1) (+Z)
+  const wx = 1 * CELL_SIZE;
+  const wz = 0.5 * CELL_SIZE + 0.04;
+  group.position.set(wx, 0, wz);
+
+  const stoneFrameMat = new THREE.MeshStandardMaterial({ color: 0x3b352f, roughness: 0.9, metalness: 0.05 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x3d2415, roughness: 0.85, metalness: 0.08 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x1a1918, roughness: 0.55, metalness: 0.85 });
+
+  // Heavy arched stone surround
+  const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.55, 0.24), stoneFrameMat);
+  leftPillar.position.set(-0.92, 1.275, 0);
+  group.add(leftPillar);
+
+  const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.55, 0.24), stoneFrameMat);
+  rightPillar.position.set(0.92, 1.275, 0);
+  group.add(rightPillar);
+
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.36, 0.28), stoneFrameMat);
+  lintel.position.set(0, 2.56, 0.02);
+  group.add(lintel);
+
+  // Oak plank door
+  const doorSlab = new THREE.Mesh(new THREE.BoxGeometry(1.56, 2.4, 0.1), woodMat);
+  doorSlab.position.set(0, 1.2, -0.02);
+  group.add(doorSlab);
+
+  // Iron hinge straps & studs
+  for (const hy of [0.65, 1.75]) {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.11, 0.13), ironMat);
+    strap.position.set(0, hy, 0.02);
+    group.add(strap);
+  }
+
+  // Iron ring handle
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 8, 16), ironMat);
+  handle.position.set(0.45, 1.15, 0.08);
+  group.add(handle);
+
+  // Magical seal ring that lights up bright emerald/gold once jewel is collected
+  const sealMat = new THREE.MeshBasicMaterial({ color: 0x554422, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+  doorSealRing = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.44, 24), sealMat);
+  doorSealRing.position.set(0, 1.25, 0.07);
+  group.add(doorSealRing);
+
+  // Local door light (dims while locked, glows brightly when unlocked)
+  doorGlowLight = new THREE.PointLight(0xffb85c, 1.1, 8, 1.5);
+  doorGlowLight.position.set(0, 1.8, 0.65);
+  group.add(doorGlowLight);
+
+  doorPos.set(wx, PLAYER_HEIGHT, wz + 0.85);
+  return group;
+}
+
+// -----------------------------------------------------------------------------
+// CREATURES: RATS, SPIDERS, BATS
+// -----------------------------------------------------------------------------
+function createRatMesh() {
+  const g = new THREE.Group();
+  const furMat = new THREE.MeshStandardMaterial({ color: 0x453b34, roughness: 0.9 });
+  const tailMat = new THREE.MeshStandardMaterial({ color: 0x8f6b64, roughness: 0.8 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3b2f });
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 7), furMat);
+  body.scale.set(0.75, 0.65, 1.55);
+  body.position.set(0, 0.09, 0);
+  g.add(body);
+
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.16, 7), furMat);
+  head.rotation.x = Math.PI / 2;
+  head.position.set(0, 0.09, 0.22);
+  g.add(head);
+
+  const earGeo = new THREE.CircleGeometry(0.04, 6);
+  const earL = new THREE.Mesh(earGeo, tailMat);
+  earL.position.set(-0.05, 0.15, 0.14);
+  const earR = new THREE.Mesh(earGeo, tailMat);
+  earR.position.set(0.05, 0.15, 0.14);
+  g.add(earL, earR);
+
+  const eyeGeo = new THREE.SphereGeometry(0.014, 5, 5);
+  const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+  eyeL.position.set(-0.032, 0.11, 0.23);
+  const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+  eyeR.position.set(0.032, 0.11, 0.23);
+  g.add(eyeL, eyeR);
+
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.02, 0.34, 5), tailMat);
+  tail.rotation.x = Math.PI / 2 + 0.12;
+  tail.position.set(0, 0.06, -0.3);
+  g.add(tail);
+
+  return { group: g, tail };
+}
+
+function createSpiderMesh() {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x161414, roughness: 0.55, metalness: 0.2 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+
+  const abdomen = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 7), bodyMat);
+  abdomen.scale.set(0.95, 0.85, 1.2);
+  abdomen.position.set(0, 0.14, -0.1);
+  g.add(abdomen);
+
+  const thorax = new THREE.Mesh(new THREE.SphereGeometry(0.1, 7, 6), bodyMat);
+  thorax.position.set(0, 0.13, 0.1);
+  g.add(thorax);
+
+  const eyeGeo = new THREE.SphereGeometry(0.018, 5, 5);
+  for (const ox of [-0.04, 0.04]) {
+    const e = new THREE.Mesh(eyeGeo, eyeMat);
+    e.position.set(ox, 0.15, 0.185);
+    g.add(e);
+  }
+
+  const legs = [];
+  const legGeo = new THREE.CylinderGeometry(0.013, 0.008, 0.42, 5);
+  for (let side of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const legPivot = new THREE.Group();
+      const angle = (i - 1.5) * 0.42;
+      legPivot.position.set(side * 0.08, 0.14, 0.04 - i * 0.055);
+      const legMesh = new THREE.Mesh(legGeo, bodyMat);
+      legMesh.rotation.z = side * -1.05;
+      legMesh.position.set(side * 0.18, -0.02, 0);
+      legPivot.add(legMesh);
+      legPivot.rotation.y = side * angle;
+      g.add(legPivot);
+      legs.push({ pivot: legPivot, side, phase: i * 1.1 });
+    }
+  }
+  return { group: g, legs };
+}
+
+function createBatMesh() {
+  const g = new THREE.Group();
+  const batMat = new THREE.MeshStandardMaterial({ color: 0x221b1d, roughness: 0.85, side: THREE.DoubleSide });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffd040 });
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.1, 7, 6), batMat);
+  body.scale.set(0.8, 1.0, 1.25);
+  g.add(body);
+
+  const eyeGeo = new THREE.SphereGeometry(0.018, 5, 5);
+  const eL = new THREE.Mesh(eyeGeo, eyeMat);
+  eL.position.set(-0.035, 0.03, 0.1);
+  const eR = new THREE.Mesh(eyeGeo, eyeMat);
+  eR.position.set(0.035, 0.03, 0.1);
+  g.add(eL, eR);
+
+  // Triangular wing pivots
+  const wingGeo = new THREE.BufferGeometry();
+  const verts = new Float32Array([
+    0, 0, 0.06,
+    0.42, 0.04, 0.02,
+    0.26, -0.08, -0.18
+  ]);
+  wingGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  wingGeo.computeVertexNormals();
+
+  const rightPivot = new THREE.Group();
+  const rightWing = new THREE.Mesh(wingGeo, batMat);
+  rightPivot.add(rightWing);
+  g.add(rightPivot);
+
+  const leftPivot = new THREE.Group();
+  const leftWing = new THREE.Mesh(wingGeo, batMat);
+  leftWing.scale.x = -1;
+  leftPivot.add(leftWing);
+  g.add(leftPivot);
+
+  return { group: g, leftPivot, rightPivot };
+}
+
+function spawnCreatures() {
+  rats = [];
+  spiders = [];
+  bats = [];
+
+  const openCells = [];
+  for (let z = 1; z < mazeSize - 1; z++) {
+    for (let x = 1; x < mazeSize - 1; x++) {
+      if (maze[z][x] === 0 && !(x === 1 && z === 1) && Math.hypot(x - centerCell.x, z - centerCell.z) > 1.8) {
+        openCells.push({ x, z });
       }
     }
+  }
+  const shuffle = (arr) => arr.sort(() => Math.random() - 0.5);
+  shuffle(openCells);
+
+  const ratCount = Math.min(10, 4 + level);
+  for (let i = 0; i < ratCount && openCells.length > 0; i++) {
+    const cell = openCells.pop();
+    const { group, tail } = createRatMesh();
+    const wx = cell.x * CELL_SIZE;
+    const wz = cell.z * CELL_SIZE;
+    group.position.set(wx, 0, wz);
+    levelGroup.add(group);
+    rats.push({
+      group, tail,
+      x: wx, z: wz,
+      dir: Math.random() * Math.PI * 2,
+      speed: 2.1 + Math.random() * 1.1,
+      turnTimer: 1 + Math.random() * 2,
+      soundCooldown: 2 + Math.random() * 6
+    });
+  }
+
+  const spiderCount = Math.min(8, 3 + level);
+  for (let i = 0; i < spiderCount && openCells.length > 0; i++) {
+    const cell = openCells.pop();
+    const { group, legs } = createSpiderMesh();
+    const wx = cell.x * CELL_SIZE;
+    const wz = cell.z * CELL_SIZE;
+    // Some spiders drop from ceiling on a silk thread, others skitter on the floor
+    const isCeiling = Math.random() < 0.45;
+    group.position.set(wx, isCeiling ? WALL_HEIGHT - 0.8 : 0, wz);
+    levelGroup.add(group);
+    spiders.push({
+      group, legs,
+      homeX: wx, homeZ: wz,
+      isCeiling,
+      baseY: isCeiling ? WALL_HEIGHT - 0.9 - Math.random() * 0.7 : 0,
+      phase: Math.random() * Math.PI * 2,
+      soundCooldown: 3 + Math.random() * 6
+    });
+  }
+
+  const batCount = Math.min(7, 2 + level);
+  for (let i = 0; i < batCount && openCells.length > 0; i++) {
+    const cell = openCells.pop();
+    const { group, leftPivot, rightPivot } = createBatMesh();
+    const wx = cell.x * CELL_SIZE;
+    const wz = cell.z * CELL_SIZE;
+    group.position.set(wx, WALL_HEIGHT - 0.4, wz);
+    levelGroup.add(group);
+    bats.push({
+      group, leftPivot, rightPivot,
+      homeX: wx, homeZ: wz,
+      state: 'roosting', // roosting -> swooping -> cooldown
+      vel: new THREE.Vector3(),
+      timer: 0,
+      flapPhase: Math.random() * 10
+    });
   }
 }
 
@@ -828,10 +1169,7 @@ function generateMaze(lvl) {
 // REALISTIC FLAME SHADER + EMBER PARTICLES
 // -----------------------------------------------------------------------------
 function createFlameMaterial(seedOffset) {
-  const uniforms = {
-    uTime: { value: 0 },
-    uSeed: { value: seedOffset }
-  };
+  const uniforms = { uTime: { value: 0 }, uSeed: { value: seedOffset } };
   flameUniforms.push(uniforms);
 
   return new THREE.ShaderMaterial({
@@ -848,12 +1186,8 @@ function createFlameMaterial(seedOffset) {
         vUv = uv;
         vec3 pos = position;
         float h = clamp(uv.y, 0.0, 1.0);
-        // Organic horizontal flicker stronger near the tip
-        float sway = sin(uTime * 7.5 + uSeed + h * 5.0) * 0.055 * h * h;
-        float swayZ = cos(uTime * 6.2 + uSeed * 1.7 + h * 4.5) * 0.045 * h * h;
-        pos.x += sway;
-        pos.z += swayZ;
-        // Slight height breathing
+        pos.x += sin(uTime * 7.5 + uSeed + h * 5.0) * 0.055 * h * h;
+        pos.z += cos(uTime * 6.2 + uSeed * 1.7 + h * 4.5) * 0.045 * h * h;
         pos.y *= 0.92 + 0.14 * sin(uTime * 11.0 + uSeed);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
       }
@@ -865,23 +1199,15 @@ function createFlameMaterial(seedOffset) {
       void main() {
         vec2 p = vUv;
         p.x = (p.x - 0.5) * 2.0;
-        // Teardrop shape
         float taper = mix(1.0, 0.08, pow(p.y, 0.85));
-        float dist = abs(p.x) / taper;
-        // Animated turbulence
-        float wave = sin(p.y * 10.0 - uTime * 12.0 + uSeed) * 0.14 * p.y;
-        dist += abs(wave);
+        float dist = abs(p.x) / taper + abs(sin(p.y * 10.0 - uTime * 12.0 + uSeed) * 0.14 * p.y);
         float shape = smoothstep(1.0, 0.12, dist) * smoothstep(0.0, 0.12, p.y) * smoothstep(1.0, 0.55, p.y);
-
-        // Color gradient: hot white-blue core -> yellow -> orange -> deep red tip
         vec3 core = vec3(1.0, 0.96, 0.78);
         vec3 mid  = vec3(1.0, 0.56, 0.08);
         vec3 tip  = vec3(0.85, 0.16, 0.02);
         vec3 col = mix(core, mid, smoothstep(0.08, 0.45, p.y));
         col = mix(col, tip, smoothstep(0.45, 0.92, p.y));
-
-        float alpha = shape * (1.15 - p.y * 0.35);
-        gl_FragColor = vec4(col * 1.45, clamp(alpha, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.45, clamp(shape * (1.15 - p.y * 0.35), 0.0, 1.0));
       }
     `
   });
@@ -892,32 +1218,24 @@ function buildTorch(wx, wz, nx, nz) {
   const baseY = 2.02;
   const distFromWall = CELL_SIZE * 0.5 - 0.24;
   group.position.set(wx + nx * distFromWall, baseY, wz + nz * distFromWall);
-
-  // Face outward from wall
   group.rotation.y = Math.atan2(nx, nz);
 
-  // Iron wall bracket
   const ironMat = new THREE.MeshStandardMaterial({ color: 0x1e1b18, roughness: 0.7, metalness: 0.75 });
   const plate = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.05), ironMat);
-  group.add(plate);
-
   const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.28), ironMat);
   arm.position.set(0, -0.04, 0.13);
-  group.add(arm);
+  group.add(plate, arm);
 
-  // Angled wooden torch shaft
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.92 });
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.026, 0.52, 7), woodMat);
   shaft.position.set(0, 0.06, 0.24);
   shaft.rotation.x = 0.28;
   group.add(shaft);
 
-  // Iron basket / cup
   const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.05, 0.1, 8), ironMat);
   cup.position.set(0, 0.29, 0.31);
   group.add(cup);
 
-  // Glowing pitch embers inside cup
   const emberCore = new THREE.Mesh(
     new THREE.SphereGeometry(0.068, 8, 6),
     new THREE.MeshBasicMaterial({ color: 0xff6200 })
@@ -925,22 +1243,17 @@ function buildTorch(wx, wz, nx, nz) {
   emberCore.position.set(0, 0.33, 0.31);
   group.add(emberCore);
 
-  // Crossed GLSL flame planes for volumetric look from any angle
   const seed = Math.random() * 100;
   const flameMat = createFlameMaterial(seed);
   const fGeo = new THREE.PlaneGeometry(0.32, 0.58, 1, 8);
   fGeo.translate(0, 0.24, 0);
-
   const f1 = new THREE.Mesh(fGeo, flameMat);
   f1.position.set(0, 0.33, 0.31);
-  group.add(f1);
-
   const f2 = new THREE.Mesh(fGeo, flameMat);
   f2.position.set(0, 0.33, 0.31);
   f2.rotation.y = Math.PI * 0.5;
-  group.add(f2);
+  group.add(f1, f2);
 
-  // Rising ember sparks
   const emberCount = 6;
   const ePositions = new Float32Array(emberCount * 3);
   const ePhases = [];
@@ -952,15 +1265,10 @@ function buildTorch(wx, wz, nx, nz) {
   }
   const eGeo = new THREE.BufferGeometry();
   eGeo.setAttribute('position', new THREE.BufferAttribute(ePositions, 3));
-  const eMat = new THREE.PointsMaterial({
-    color: 0xffa833,
-    size: 0.045,
-    transparent: true,
-    opacity: 0.85,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
-  const sparks = new THREE.Points(eGeo, eMat);
+  const sparks = new THREE.Points(eGeo, new THREE.PointsMaterial({
+    color: 0xffa833, size: 0.045, transparent: true, opacity: 0.85,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  }));
   sparks.position.set(0, 0.45, 0.31);
   group.add(sparks);
   emberSystems.push({ geo: eGeo, phases: ePhases });
@@ -970,13 +1278,7 @@ function buildTorch(wx, wz, nx, nz) {
     baseY + 0.52,
     wz + nz * (distFromWall - 0.31)
   );
-  torchEntries.push({
-    group,
-    worldTip,
-    seed,
-    emberCore
-  });
-
+  torchEntries.push({ group, worldTip, seed, emberCore });
   return group;
 }
 
@@ -993,16 +1295,12 @@ function initThree() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
 
-  // Subtle ambient bounce so mossy stone details remain faintly legible
-  const hemi = new THREE.HemisphereLight(0x50443a, 0x161210, 0.42);
-  scene.add(hemi);
+  scene.add(new THREE.HemisphereLight(0x50443a, 0x161210, 0.42));
 
-  // Soft headlamp around player so you never stare at pure pitch black
   const playerGlow = new THREE.PointLight(0xffcf96, 1.35, 11, 1.8);
   camera.add(playerGlow);
   scene.add(camera);
 
-  // Pool of dynamic flickering torch lights (fast on iOS Safari)
   torchLightPool = [];
   for (let i = 0; i < 6; i++) {
     const l = new THREE.PointLight(0xff8c2b, 0, 15, 1.5);
@@ -1027,28 +1325,20 @@ function createPuddleMesh(wx, wz) {
   for (let i = 0; i < pts; i++) {
     const a = (i / pts) * Math.PI * 2;
     const r = baseR * (0.72 + Math.random() * 0.48);
-    const x = Math.cos(a) * r;
-    const y = Math.sin(a) * r;
-    if (i === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
+    if (i === 0) shape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    else shape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
   }
   shape.closePath();
 
-  const geo = new THREE.ShapeGeometry(shape);
-  const mesh = new THREE.Mesh(geo, puddleMaterial);
+  const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), puddleMaterial);
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.set(wx, 0.02, wz);
   group.add(mesh);
 
-  // Subtle expanding ripple ring
-  const ringGeo = new THREE.RingGeometry(0.08, 0.11, 20);
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: 0x99d0e0,
-    transparent: true,
-    opacity: 0.25,
-    side: THREE.DoubleSide
-  });
-  const ring = new THREE.Mesh(ringGeo, ringMat);
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.08, 0.11, 20),
+    new THREE.MeshBasicMaterial({ color: 0x99d0e0, transparent: true, opacity: 0.25, side: THREE.DoubleSide })
+  );
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(wx + (Math.random() - 0.5) * 0.35, 0.028, wz + (Math.random() - 0.5) * 0.35);
   group.add(ring);
@@ -1064,18 +1354,17 @@ function buildLevelScene() {
   flameUniforms = [];
   emberSystems = [];
   puddles = [];
+  hasJewel = false;
 
   const wallGeo = new THREE.BoxGeometry(CELL_SIZE, WALL_HEIGHT, CELL_SIZE);
   const floorGeo = new THREE.PlaneGeometry(CELL_SIZE, CELL_SIZE);
 
-  // Build walls, floor, ceiling, occasional puddles & torches
   for (let z = 0; z < mazeSize; z++) {
     for (let x = 0; x < mazeSize; x++) {
       const wx = x * CELL_SIZE;
       const wz = z * CELL_SIZE;
 
       if (maze[z][x] === 1) {
-        // Choose from 5 distinct stone/moss textures per wall block
         const variantIdx = Math.abs((x * 7 + z * 13 + x * z)) % wallMaterials.length;
         const wall = new THREE.Mesh(wallGeo, wallMaterials[variantIdx]);
         wall.position.set(wx, WALL_HEIGHT / 2, wz);
@@ -1091,7 +1380,6 @@ function buildLevelScene() {
         ce.position.set(wx, WALL_HEIGHT, wz);
         levelGroup.add(ce);
 
-        // Occasional reflective floor puddles (avoid spawn and jewel center)
         const isSpawn = x === 1 && z === 1;
         const isCenter = Math.abs(x - centerCell.x) <= 1 && Math.abs(z - centerCell.z) <= 1;
         if (!isSpawn && !isCenter && Math.random() < 0.17) {
@@ -1099,7 +1387,6 @@ function buildLevelScene() {
           levelGroup.add(createPuddleMesh(wx, wz));
         }
 
-        // Place wall torches along corridors for atmospheric lighting
         const distFromCenter = Math.hypot(x - centerCell.x, z - centerCell.z);
         if (!isCenter && distFromCenter > 1.8 && ((x + z) % 3 === 0 || isSpawn)) {
           const neighbors = [
@@ -1107,18 +1394,19 @@ function buildLevelScene() {
             { dx: -1, dz: 0, nx: 1, nz: 0 },
             { dx: 0, dz: 1, nx: 0, nz: -1 },
             { dx: 0, dz: -1, nx: 0, nz: 1 }
-          ].filter(n => maze[z + n.dz] && maze[z + n.dz][x + n.dx] === 1);
+          ].filter(n => maze[z + n.dz] && maze[z + n.dz][x + n.dx] === 1 && !(x === 1 && z === 1 && n.dz === -1));
 
           if (neighbors.length > 0 && (isSpawn || Math.random() < 0.58)) {
             const pick = neighbors[Math.floor(Math.random() * neighbors.length)];
-            const tx = (x + pick.dx) * CELL_SIZE;
-            const tz = (z + pick.dz) * CELL_SIZE;
-            levelGroup.add(buildTorch(tx, tz, pick.nx, pick.nz));
+            levelGroup.add(buildTorch((x + pick.dx) * CELL_SIZE, (z + pick.dz) * CELL_SIZE, pick.nx, pick.nz));
           }
         }
       }
     }
   }
+
+  // Add the heavy oak-and-iron door at the start point
+  levelGroup.add(buildStartDoor());
 
   // Jewel pedestal & glowing rotating jewel at the center
   const jInfo = JEWELS[(level - 1) % JEWELS.length];
@@ -1130,24 +1418,20 @@ function buildLevelScene() {
   pedBase.position.set(jx, 0.39, jz);
   levelGroup.add(pedBase);
 
-  const pedRim = new THREE.Mesh(
+  jewelRing = new THREE.Mesh(
     new THREE.TorusGeometry(0.58, 0.06, 10, 20),
     new THREE.MeshStandardMaterial({ color: jInfo.color, emissive: jInfo.emissive, emissiveIntensity: 0.9, roughness: 0.25, metalness: 0.8 })
   );
-  pedRim.rotation.x = Math.PI / 2;
-  pedRim.position.set(jx, 0.78, jz);
-  levelGroup.add(pedRim);
-  jewelRing = pedRim;
+  jewelRing.rotation.x = Math.PI / 2;
+  jewelRing.position.set(jx, 0.78, jz);
+  levelGroup.add(jewelRing);
 
-  const jGeo = new THREE.OctahedronGeometry(0.58, 0);
-  const jMat = new THREE.MeshStandardMaterial({
-    color: jInfo.color,
-    emissive: jInfo.emissive,
-    emissiveIntensity: 1.4,
-    roughness: 0.08,
-    metalness: 0.6
-  });
-  jewelMesh = new THREE.Mesh(jGeo, jMat);
+  jewelMesh = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.58, 0),
+    new THREE.MeshStandardMaterial({
+      color: jInfo.color, emissive: jInfo.emissive, emissiveIntensity: 1.4, roughness: 0.08, metalness: 0.6
+    })
+  );
   jewelMesh.position.set(jx, 1.82, jz);
   levelGroup.add(jewelMesh);
 
@@ -1155,19 +1439,15 @@ function buildLevelScene() {
   jewelLight.position.set(jx, 2.0, jz);
   levelGroup.add(jewelLight);
 
+  spawnCreatures();
+
   scene.add(levelGroup);
 
-  // Spawn player at (1, 1) facing the open corridor
-  camera.position.set(1 * CELL_SIZE, PLAYER_HEIGHT, 1 * CELL_SIZE);
+  camera.position.set(1 * CELL_SIZE, PLAYER_HEIGHT, 1 * CELL_SIZE + 0.55);
   playerPitch = 0;
-  if (maze[1][2] === 0) {
-    playerYaw = -Math.PI / 2; // look +X
-  } else {
-    playerYaw = Math.PI; // look +Z
-  }
+  playerYaw = maze[1][2] === 0 ? -Math.PI / 2 : Math.PI;
   updateCameraRotation();
 
-  // Update HUD
   levelTitleEl.textContent = `Level ${level} (${mazeSize}×${mazeSize})`;
   jewelNameEl.textContent = jInfo.name;
   jewelDotEl.style.background = jInfo.css;
@@ -1179,19 +1459,17 @@ function buildLevelScene() {
 // -----------------------------------------------------------------------------
 // COLLISION & MINIMAP
 // -----------------------------------------------------------------------------
-function isWallAt(wx, wz) {
+function isWallAt(wx, wz, radius = PLAYER_RADIUS) {
   const checks = [
-    [wx - PLAYER_RADIUS, wz - PLAYER_RADIUS],
-    [wx + PLAYER_RADIUS, wz - PLAYER_RADIUS],
-    [wx - PLAYER_RADIUS, wz + PLAYER_RADIUS],
-    [wx + PLAYER_RADIUS, wz + PLAYER_RADIUS]
+    [wx - radius, wz - radius],
+    [wx + radius, wz - radius],
+    [wx - radius, wz + radius],
+    [wx + radius, wz + radius]
   ];
   for (const [cx, cz] of checks) {
     const gx = Math.round(cx / CELL_SIZE);
     const gz = Math.round(cz / CELL_SIZE);
-    if (gx < 0 || gz < 0 || gx >= mazeSize || gz >= mazeSize || maze[gz][gx] === 1) {
-      return true;
-    }
+    if (gx < 0 || gz < 0 || gx >= mazeSize || gz >= mazeSize || maze[gz][gx] === 1) return true;
   }
   return false;
 }
@@ -1203,10 +1481,8 @@ function revealAroundPlayer() {
     for (let dx = -2; dx <= 2; dx++) {
       const rx = gx + dx;
       const rz = gz + dz;
-      if (rx >= 0 && rz >= 0 && rx < mazeSize && rz < mazeSize) {
-        if (Math.hypot(dx, dz) <= 2.25) {
-          revealed[rz][rx] = true;
-        }
+      if (rx >= 0 && rz >= 0 && rx < mazeSize && rz < mazeSize && Math.hypot(dx, dz) <= 2.25) {
+        revealed[rz][rx] = true;
       }
     }
   }
@@ -1230,9 +1506,13 @@ function drawMinimap() {
     }
   }
 
-  // Jewel marker if discovered (always softly pulse when near or revealed)
+  // Start Door marker on minimap (always visible once started, bright green when unlocked)
+  mCtx.fillStyle = hasJewel ? '#44ff99' : '#d6a456';
+  mCtx.fillRect(1 * cellPx + cellPx * 0.15, 0.55 * cellPx, Math.max(4, cellPx * 0.7), Math.max(3, cellPx * 0.4));
+
+  // Jewel marker if revealed & not yet collected
   const jInfo = JEWELS[(level - 1) % JEWELS.length];
-  if (revealed[centerCell.z][centerCell.x]) {
+  if (!hasJewel && revealed[centerCell.z][centerCell.x]) {
     mCtx.fillStyle = jInfo.css;
     mCtx.beginPath();
     mCtx.arc((centerCell.x + 0.5) * cellPx, (centerCell.z + 0.5) * cellPx, Math.max(2.6, cellPx * 0.45), 0, Math.PI * 2);
@@ -1268,11 +1548,9 @@ function updateJoystickKnob(dx, dy) {
   const maxR = 40;
   const dist = Math.hypot(dx, dy);
   const clamped = dist > maxR ? maxR / dist : 1;
-  const cx = dx * clamped;
-  const cy = dy * clamped;
-  joy.x = cx / maxR;
-  joy.y = cy / maxR;
-  joyKnob.style.transform = `translate(calc(-50% + ${cx}px), calc(-50% + ${cy}px))`;
+  joy.x = (dx * clamped) / maxR;
+  joy.y = (dy * clamped) / maxR;
+  joyKnob.style.transform = `translate(calc(-50% + ${dx * clamped}px), calc(-50% + ${dy * clamped}px))`;
 }
 
 function resetJoystick() {
@@ -1294,20 +1572,13 @@ joyZone.addEventListener('pointerdown', (e) => {
   joyZone.setPointerCapture(e.pointerId);
   updateJoystickKnob(e.clientX - joy.originX, e.clientY - joy.originY);
 });
-
 joyZone.addEventListener('pointermove', (e) => {
   if (!joy.active || e.pointerId !== joy.id) return;
   updateJoystickKnob(e.clientX - joy.originX, e.clientY - joy.originY);
 });
+joyZone.addEventListener('pointerup', (e) => { if (e.pointerId === joy.id) resetJoystick(); });
+joyZone.addEventListener('pointercancel', (e) => { if (e.pointerId === joy.id) resetJoystick(); });
 
-joyZone.addEventListener('pointerup', (e) => {
-  if (e.pointerId === joy.id) resetJoystick();
-});
-joyZone.addEventListener('pointercancel', (e) => {
-  if (e.pointerId === joy.id) resetJoystick();
-});
-
-// Swipe to look on canvas (Safari iOS friendly)
 canvas.addEventListener('pointerdown', (e) => {
   ensureAudio();
   if (!isPlaying || levelWon || lookTouch.active) return;
@@ -1316,7 +1587,6 @@ canvas.addEventListener('pointerdown', (e) => {
   lookTouch.lastX = e.clientX;
   lookTouch.lastY = e.clientY;
 });
-
 window.addEventListener('pointermove', (e) => {
   if (!lookTouch.active || e.pointerId !== lookTouch.id) return;
   const dx = e.clientX - lookTouch.lastX;
@@ -1327,13 +1597,8 @@ window.addEventListener('pointermove', (e) => {
   playerPitch = Math.max(-0.42, Math.min(0.42, playerPitch - dy * 0.003));
   updateCameraRotation();
 });
-
-window.addEventListener('pointerup', (e) => {
-  if (e.pointerId === lookTouch.id) lookTouch.active = false;
-});
-window.addEventListener('pointercancel', (e) => {
-  if (e.pointerId === lookTouch.id) lookTouch.active = false;
-});
+window.addEventListener('pointerup', (e) => { if (e.pointerId === lookTouch.id) lookTouch.active = false; });
+window.addEventListener('pointercancel', (e) => { if (e.pointerId === lookTouch.id) lookTouch.active = false; });
 
 window.addEventListener('keydown', (e) => { keys[e.code] = true; });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -1347,6 +1612,7 @@ startBtn.addEventListener('click', () => {
   ensureAudio();
   startOverlay.classList.add('hidden');
   isPlaying = true;
+  showBanner('Find the jewel at the centre', 3.4);
 });
 
 nextBtn.addEventListener('click', () => {
@@ -1356,7 +1622,100 @@ nextBtn.addEventListener('click', () => {
   winOverlay.classList.add('hidden');
   generateMaze(level);
   buildLevelScene();
+  showBanner(`Level ${level}: Claim the ${JEWELS[(level - 1) % JEWELS.length].name}`, 3.4);
 });
+
+// -----------------------------------------------------------------------------
+// CREATURE UPDATES
+// -----------------------------------------------------------------------------
+function updateCreatures(dt, t) {
+  const px = camera.position.x;
+  const pz = camera.position.z;
+
+  // Rats scurrying along corridors
+  for (const r of rats) {
+    r.turnTimer -= dt;
+    r.soundCooldown -= dt;
+    const nx = r.x + Math.sin(r.dir) * r.speed * dt;
+    const nz = r.z + Math.cos(r.dir) * r.speed * dt;
+    if (!isWallAt(nx, nz, 0.25)) {
+      r.x = nx;
+      r.z = nz;
+    } else {
+      r.dir += (Math.PI * 0.5) + (Math.random() - 0.5) * 0.8;
+      r.turnTimer = 0.6 + Math.random() * 1.4;
+    }
+    if (r.turnTimer <= 0) {
+      r.dir += (Math.random() - 0.5) * 1.4;
+      r.turnTimer = 1.0 + Math.random() * 2.2;
+    }
+    r.group.position.set(r.x, 0, r.z);
+    r.group.rotation.y = r.dir;
+    r.tail.rotation.y = Math.sin(t * 18 + r.x) * 0.35;
+
+    const d = Math.hypot(r.x - px, r.z - pz);
+    if (isPlaying && d < 8.5 && r.soundCooldown <= 0) {
+      playRatSqueak(Math.max(0.02, 0.075 * (1 - d / 9.5)));
+      r.soundCooldown = 3.2 + Math.random() * 5.0;
+    }
+  }
+
+  // Spiders skittering or bobbing from ceiling
+  for (const s of spiders) {
+    s.soundCooldown -= dt;
+    if (s.isCeiling) {
+      const y = s.baseY + Math.sin(t * 1.8 + s.phase) * 0.45;
+      s.group.position.set(s.homeX, y, s.homeZ);
+    } else {
+      s.group.position.set(
+        s.homeX + Math.sin(t * 1.4 + s.phase) * 0.65,
+        0,
+        s.homeZ + Math.cos(t * 1.1 + s.phase) * 0.65
+      );
+      s.group.rotation.y = t * 1.1 + s.phase;
+    }
+    for (const l of s.legs) {
+      l.pivot.rotation.z = Math.sin(t * 10 + l.phase) * 0.16;
+    }
+    const d = Math.hypot(s.group.position.x - px, s.group.position.z - pz);
+    if (isPlaying && d < 6.5 && s.soundCooldown <= 0) {
+      playSpiderChitter(Math.max(0.02, 0.06 * (1 - d / 7.5)));
+      s.soundCooldown = 4.0 + Math.random() * 6.0;
+    }
+  }
+
+  // Bats suddenly swooping toward the player when close
+  for (const b of bats) {
+    b.flapPhase += dt * (b.state === 'swooping' ? 24 : 5);
+    const flap = Math.sin(b.flapPhase) * 0.72;
+    b.leftPivot.rotation.z = -flap;
+    b.rightPivot.rotation.z = flap;
+
+    const d = Math.hypot(b.group.position.x - px, b.group.position.z - pz);
+    if (b.state === 'roosting') {
+      b.group.position.y = WALL_HEIGHT - 0.35 + Math.sin(t * 2 + b.homeX) * 0.08;
+      if (isPlaying && d < 8.0) {
+        b.state = 'swooping';
+        b.timer = 2.6;
+        const dir = new THREE.Vector3(px - b.group.position.x, PLAYER_HEIGHT - b.group.position.y + 0.25, pz - b.group.position.z).normalize();
+        b.vel.copy(dir).multiplyScalar(7.2);
+        b.group.rotation.y = Math.atan2(dir.x, dir.z);
+        playBatScreech();
+      }
+    } else if (b.state === 'swooping') {
+      b.timer -= dt;
+      b.group.position.addScaledVector(b.vel, dt);
+      if (b.timer <= 0) {
+        b.state = 'cooldown';
+        b.timer = 7.0;
+        b.group.position.set(b.homeX, WALL_HEIGHT - 0.35, b.homeZ);
+      }
+    } else {
+      b.timer -= dt;
+      if (b.timer <= 0) b.state = 'roosting';
+    }
+  }
+}
 
 // -----------------------------------------------------------------------------
 // GAME LOOP
@@ -1369,12 +1728,13 @@ function animate(now) {
   lastTime = now;
   const t = now * 0.001;
 
-  // Update GLSL flame shaders
-  for (let i = 0; i < flameUniforms.length; i++) {
-    flameUniforms[i].uTime.value = t;
+  if (bannerTimer > 0) {
+    bannerTimer -= dt;
+    if (bannerTimer <= 0) objectiveBannerEl.classList.remove('show');
   }
 
-  // Update rising torch ember particles
+  for (let i = 0; i < flameUniforms.length; i++) flameUniforms[i].uTime.value = t;
+
   for (let i = 0; i < emberSystems.length; i++) {
     const sys = emberSystems[i];
     const attr = sys.geo.attributes.position;
@@ -1388,7 +1748,6 @@ function animate(now) {
     attr.needsUpdate = true;
   }
 
-  // Animate floor puddle ripples
   for (let i = 0; i < puddles.length; i++) {
     const p = puddles[i];
     const cycle = (t * 0.55 + p.phase) % 1.0;
@@ -1397,20 +1756,22 @@ function animate(now) {
     p.ring.material.opacity = (1.0 - cycle) * 0.28;
   }
 
-  // Animate jewel
-  if (jewelMesh) {
+  if (jewelMesh && !hasJewel) {
     jewelMesh.rotation.y += dt * 1.15;
     jewelMesh.position.y = 1.82 + Math.sin(t * 2.4) * 0.14;
     if (jewelRing) jewelRing.rotation.z -= dt * 0.7;
     if (jewelLight) jewelLight.intensity = 5.0 + Math.sin(t * 3.2) * 1.1;
   }
 
-  // Update nearest 6 torch lights dynamically for smooth performance
+  if (hasJewel && doorSealRing && doorGlowLight) {
+    doorSealRing.rotation.z += dt * 1.6;
+    doorGlowLight.intensity = 3.2 + Math.sin(t * 4.0) * 0.8;
+  }
+
   if (torchEntries.length > 0 && torchLightPool.length > 0) {
     const sorted = torchEntries
       .map(entry => ({ entry, dSq: camera.position.distanceToSquared(entry.worldTip) }))
       .sort((a, b) => a.dSq - b.dSq);
-
     for (let i = 0; i < torchLightPool.length; i++) {
       const light = torchLightPool[i];
       if (i < sorted.length && sorted[i].dSq < 580) {
@@ -1425,9 +1786,10 @@ function animate(now) {
     }
   }
 
-  // Player Movement
+  updateCreatures(dt, t);
+
   if (isPlaying && !levelWon) {
-    let moveInput = -joy.y; // up on joystick = forward
+    let moveInput = -joy.y;
     let turnInput = -joy.x * JOYSTICK_TURN_SPEED;
 
     if (keys['KeyW'] || keys['ArrowUp']) moveInput = 1;
@@ -1448,14 +1810,8 @@ function animate(now) {
       const nextZ = camera.position.z + forwardZ * speed * dt;
 
       let moved = false;
-      if (!isWallAt(nextX, camera.position.z)) {
-        camera.position.x = nextX;
-        moved = true;
-      }
-      if (!isWallAt(camera.position.x, nextZ)) {
-        camera.position.z = nextZ;
-        moved = true;
-      }
+      if (!isWallAt(nextX, camera.position.z)) { camera.position.x = nextX; moved = true; }
+      if (!isWallAt(camera.position.x, nextZ)) { camera.position.z = nextZ; moved = true; }
 
       if (moved) {
         headBobPhase += dt * 10.5 * Math.abs(moveInput);
@@ -1465,8 +1821,7 @@ function animate(now) {
           stepTimer = 0.42;
           const gx = Math.round(camera.position.x / CELL_SIZE);
           const gz = Math.round(camera.position.z / CELL_SIZE);
-          const inWater = puddleGrid[gz] && puddleGrid[gz][gx];
-          playStepSound(inWater);
+          playStepSound(puddleGrid[gz] && puddleGrid[gz][gx]);
         }
         revealAroundPlayer();
         drawMinimap();
@@ -1475,21 +1830,41 @@ function animate(now) {
       camera.position.y += (PLAYER_HEIGHT - camera.position.y) * Math.min(1, dt * 8);
     }
 
-    // Distance to center jewel
-    const jx = centerCell.x * CELL_SIZE;
-    const jz = centerCell.z * CELL_SIZE;
-    const dist = Math.hypot(camera.position.x - jx, camera.position.z - jz);
-    distLabelEl.textContent = `Centre: ${Math.max(0, Math.round(dist))} m`;
+    if (!hasJewel) {
+      const jx = centerCell.x * CELL_SIZE;
+      const jz = centerCell.z * CELL_SIZE;
+      const dist = Math.hypot(camera.position.x - jx, camera.position.z - jz);
+      distLabelEl.textContent = `Jewel: ${Math.max(0, Math.round(dist))} m`;
 
-    if (dist < 1.55) {
-      levelWon = true;
-      playJewelSound();
-      const jInfo = JEWELS[(level - 1) % JEWELS.length];
-      document.getElementById('win-dot').style.background = jInfo.css;
-      document.getElementById('win-badge-text').textContent = `${jInfo.name} Collected!`;
-      document.getElementById('win-title').textContent = `Level ${level} Complete`;
-      document.getElementById('win-desc').textContent = `Next up: a larger ${Math.min(35, 11 + (level + 1) * 4)}×${Math.min(35, 11 + (level + 1) * 4)} labyrinth hiding the ${JEWELS[level % JEWELS.length].name}.`;
-      winOverlay.classList.remove('hidden');
+      if (dist < 1.55) {
+        hasJewel = true;
+        playJewelSound();
+        playDoorUnlockSound();
+        if (jewelMesh) jewelMesh.visible = false;
+        if (jewelLight) jewelLight.intensity = 0;
+        if (doorSealRing) {
+          doorSealRing.material.color.setHex(0x44ff99);
+          doorSealRing.material.opacity = 0.92;
+        }
+        if (doorGlowLight) doorGlowLight.color.setHex(0x44ff99);
+        jewelNameEl.textContent = `Escape!`;
+        showBanner('Jewel claimed! Return to the start door!', 4.5);
+        drawMinimap();
+      }
+    } else {
+      const distDoor = Math.hypot(camera.position.x - doorPos.x, camera.position.z - doorPos.z);
+      distLabelEl.textContent = `Door: ${Math.max(0, Math.round(distDoor))} m`;
+
+      if (distDoor < 1.85) {
+        levelWon = true;
+        playJewelSound();
+        const jInfo = JEWELS[(level - 1) % JEWELS.length];
+        document.getElementById('win-dot').style.background = jInfo.css;
+        document.getElementById('win-badge-text').textContent = `${jInfo.name} Escaped!`;
+        document.getElementById('win-title').textContent = `Level ${level} Complete`;
+        document.getElementById('win-desc').textContent = `Next up: a larger ${Math.min(35, 11 + (level + 1) * 4)}×${Math.min(35, 11 + (level + 1) * 4)} labyrinth hiding the ${JEWELS[level % JEWELS.length].name}.`;
+        winOverlay.classList.remove('hidden');
+      }
     }
   }
 

@@ -6,9 +6,10 @@ A single-file 3D first-person underground stone maze game built with Three.js, d
 - **First-person 3D stone labyrinth** with 5 procedural mossy stone wall variants and bump maps.
 - **Realistic burning torches** with animated GLSL flame shaders, iron sconces, glowing embers, and dynamic flickering light.
 - **Reflective floor puddles** with animated ripples and water-splash footstep audio.
+- **Underground creatures & audio**: scurrying rats that squeak, spiders skittering on the floor or dangling from the ceiling that chitter, and bats that suddenly swoop out and screech when you get close.
+- **Jewel heist & escape door**: claim the jewel at the centre of the maze to unlock the heavy iron-bound start door, then race back to escape!
 - **Virtual joystick** for smooth touch movement & turning (plus swipe-to-look and WASD / Arrow keys on desktop).
-- **Fog-of-war minimap** at the top of the screen that reveals corridors as you explore.
-- **Escalating levels** with larger mazes (`15×15`, `19×19`, `23×23`, …) and color-changing jewels at the centre.
+- **Fog-of-war minimap** at the top of the screen that reveals corridors as you explore and marks the start door.
 
 ## How to Host on GitHub Pages
 1. Create a new repository on GitHub.
