@@ -1014,24 +1014,52 @@ function buildSteppedRamp(wx, wz, dir) {
   return g;
 }
 
+function hasRampConnecting(nx, nz, expectedDir) {
+  if (!rampGrid[nz] || !rampGrid[nz][nx]) return false;
+  return rampGrid[nz][nx].dir === expectedDir;
+}
+
 function buildBalconyRailings(wx, wz, x, z) {
   const g = new THREE.Group();
   const yBase = TIER_HEIGHT;
   const railH = 0.92;
   const half = CELL_SIZE * 0.5 - 0.08;
+  const span = CELL_SIZE * 0.92;
 
+  // Only place railings overlooking an open lower cell that does NOT have a staircase connecting up here
   const sides = [
-    { cond: maze[z - 1][x] === 0 && tierGrid[z - 1][x] === 0, pos: [0, yBase + railH * 0.5, -half], size: [CELL_SIZE * 0.92, railH, 0.12] },
-    { cond: maze[z + 1][x] === 0 && tierGrid[z + 1][x] === 0, pos: [0, yBase + railH * 0.5, half],  size: [CELL_SIZE * 0.92, railH, 0.12] },
-    { cond: maze[z][x - 1] === 0 && tierGrid[z][x - 1] === 0, pos: [-half, yBase + railH * 0.5, 0], size: [0.12, railH, CELL_SIZE * 0.92] },
-    { cond: maze[z][x + 1] === 0 && tierGrid[z][x + 1] === 0, pos: [half, yBase + railH * 0.5, 0],  size: [0.12, railH, CELL_SIZE * 0.92] }
+    { axis: 'x', pos: -half, cond: maze[z - 1]?.[x] === 0 && tierGrid[z - 1]?.[x] === 0 && !hasRampConnecting(x, z - 1, 'S') },
+    { axis: 'x', pos:  half, cond: maze[z + 1]?.[x] === 0 && tierGrid[z + 1]?.[x] === 0 && !hasRampConnecting(x, z + 1, 'N') },
+    { axis: 'z', pos: -half, cond: maze[z]?.[x - 1] === 0 && tierGrid[z]?.[x - 1] === 0 && !hasRampConnecting(x - 1, z, 'E') },
+    { axis: 'z', pos:  half, cond: maze[z]?.[x + 1] === 0 && tierGrid[z]?.[x + 1] === 0 && !hasRampConnecting(x + 1, z, 'W') }
   ];
 
   for (const s of sides) {
     if (!s.cond) continue;
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(...s.size), railingMaterial);
-    rail.position.set(...s.pos);
-    g.add(rail);
+    // Top handrail
+    const topBar = new THREE.Mesh(
+      new THREE.BoxGeometry(s.axis === 'x' ? span : 0.1, 0.09, s.axis === 'x' ? 0.1 : span),
+      railingMaterial
+    );
+    topBar.position.set(s.axis === 'x' ? 0 : s.pos, yBase + railH, s.axis === 'x' ? s.pos : 0);
+    g.add(topBar);
+
+    // Lower curb rail
+    const lowBar = new THREE.Mesh(
+      new THREE.BoxGeometry(s.axis === 'x' ? span : 0.08, 0.07, s.axis === 'x' ? 0.08 : span),
+      railingMaterial
+    );
+    lowBar.position.set(s.axis === 'x' ? 0 : s.pos, yBase + 0.12, s.axis === 'x' ? s.pos : 0);
+    g.add(lowBar);
+
+    // Open vertical balusters so you can see down into the lower vault
+    const posts = 5;
+    for (let i = 0; i < posts; i++) {
+      const offset = -span * 0.45 + (i / (posts - 1)) * (span * 0.9);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, railH, 0.08), railingMaterial);
+      post.position.set(s.axis === 'x' ? offset : s.pos, yBase + railH * 0.5, s.axis === 'x' ? s.pos : offset);
+      g.add(post);
+    }
   }
   g.position.set(wx, 0, wz);
   return g;
@@ -1289,8 +1317,9 @@ function buildLevelScene() {
           }
         }
 
-        // Ceiling above upper tier (or above lower tier where there's no bridge/balcony)
-        const ceilY = tierGrid[z][x] === 1 ? TIER_HEIGHT + WALL_HEIGHT : (bridgeGrid[z][x] || balconyGrid[z][x] ? TIER_HEIGHT + WALL_HEIGHT : WALL_HEIGHT);
+        // High vaulted ceiling across the entire catacomb so staircases never clip
+        // and players on the lower vault can clearly see upper bridges and balconies
+        const ceilY = TIER_HEIGHT + WALL_HEIGHT;
         const ce = new THREE.Mesh(floorGeo, ceilingMaterial);
         ce.rotation.x = Math.PI / 2; ce.position.set(wx, ceilY, wz);
         levelGroup.add(ce);
@@ -1308,7 +1337,7 @@ function buildLevelScene() {
           const corners = [{ cx: 1, cz: 1 }, { cx: -1, cz: 1 }, { cx: 1, cz: -1 }, { cx: -1, cz: -1 }];
           const cPick = corners[Math.floor(Math.random() * corners.length)];
           if ((maze[z][x + cPick.cx] === 1) || (maze[z + cPick.cz][x] === 1)) {
-            levelGroup.add(buildCobweb(wx, wz, tierGrid[z][x] * TIER_HEIGHT, cPick.cx, cPick.cz));
+            levelGroup.add(buildCobweb(wx, wz, TIER_HEIGHT, cPick.cx, cPick.cz));
           }
         }
 
